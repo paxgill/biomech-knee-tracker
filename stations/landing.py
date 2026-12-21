@@ -1,7 +1,4 @@
-"""Jump-landing station: prepare countdown, automatic landing capture, scoring.
-
-Behavior is ported unchanged from the original phases 2-4 of biomech.py.
-"""
+"""Jump landing: countdown, detect the landing, score it"""
 
 import math
 import time
@@ -15,18 +12,18 @@ from drawing import (WINDOW_NAME, FONT, GREEN, RED, YELLOW,
                      draw_skeleton, draw_header, draw_live_metrics, center_lines)
 from scoring import compute_risk, saturate, SAT_VALGUS
 
-# Hip-y motion thresholds, in pixels, that gate landing detection.
-SMOOTH_FRAMES = 3          # moving-average window on hip-y
-RISE_THRESHOLD = 25        # hip must rise this far above start to count as a jump
-DESCENT_THRESHOLD = 20     # hip must fall this far below apex to count as a descent
+# Landing detection, in pixels
+SMOOTH_FRAMES = 3          # frames to average hip y over
+RISE_THRESHOLD = 25        # hip has to go up this much to count as a jump
+DESCENT_THRESHOLD = 20     # hip has to come down this much from the top
 
 FRAMES_AFTER_CONTACT = 40
-WINDOW_LEN = FRAMES_AFTER_CONTACT + 1   # initial contact .. IC + 40
+WINDOW_LEN = FRAMES_AFTER_CONTACT + 1   # landing frame + 40 after
 PREP_SECONDS = 3.0
 
 
 class LandingDetector:
-    """Tracks hip-y to find initial contact, then collects the landing window."""
+    """Watches hip y to find the landing, then records the frames after it"""
 
     def __init__(self):
         self.hip_y_history = []
@@ -82,14 +79,14 @@ class LandingDetector:
         rising = smooth < self._prev_smooth - 1.0
         if descended and rising:
             self.contact_found = True
-            self.window = [self._prev_metrics]      # previous frame was the bottom
+            self.window = [self._prev_metrics]      # previous frame was the lowest
             self.contact_frame = (self._prev_frame.copy()
                                   if self._prev_frame is not None else frame.copy())
             print(f"Initial contact detected at t={self._prev_metrics['timestamp_ms']} ms")
 
 
 def run_prepare_countdown(cap, landmarker):
-    """Phase 2: a short countdown before the jump. Returns False on quit."""
+    """Countdown before the jump, returns False on quit"""
     start = time.monotonic()
     print("Get ready to jump...")
     while True:
@@ -129,7 +126,7 @@ def landing_instruction(detector):
 
 
 def capture_landing(cap, landmarker, baselines):
-    """Phase 3: detect initial contact and collect the landing window."""
+    """Waits for the landing and records it"""
     start_time = time.monotonic()
     detector = LandingDetector()
     print("Waiting for jump / landing...")
@@ -169,7 +166,7 @@ def capture_landing(cap, landmarker, baselines):
 
 
 class Landing(Station):
-    """Drop/broad jump with an immediate rebound; scores frontal-plane risk."""
+    """Jump forward, land, jump straight up"""
 
     name = "Jump Landing"
     kind = "landing"
@@ -196,7 +193,7 @@ class Landing(Station):
         result["kind"] = self.kind
         result["side"] = None
         result["capture_quality"] = "good" if len(raw_data["window"]) >= WINDOW_LEN else "partial"
-        # Feed the cross-station metrics: bilateral valgus, contact timing, trunk.
+        # Pass these on to the 10 metrics
         left_valgus = saturate(max(0.0, result["delta_FPPA_left"]), SAT_VALGUS)
         right_valgus = saturate(max(0.0, result["delta_FPPA_right"]), SAT_VALGUS)
         result["domain"] = {

@@ -1,8 +1,7 @@
-"""Shared capture loop and signal helpers used by the movement stations.
+"""Capture loop and helpers shared by the stations.
 
-Stations record a flat list of per-frame measurements during capture, then do
-all analysis afterwards in score(). Keeping capture "dumb" makes the scoring
-logic pure and unit-testable without a camera.
+Stations only record during capture and score after, so scoring can be tested
+without a camera.
 """
 
 import math
@@ -21,7 +20,7 @@ LEG_VISIBILITY_JOINTS = [L_HIP, R_HIP, L_KNEE, R_KNEE, L_ANK, R_ANK]
 
 
 def read_frame(cap):
-    """Grab one mirrored BGR frame, or None if the grab failed."""
+    """One mirrored frame, or None if the read failed"""
     ok, frame = cap.read()
     if not ok:
         return None
@@ -34,7 +33,7 @@ def _min_leg_visibility(landmarks):
 
 
 def measure_landmarks(landmarks, w, h, elapsed):
-    """One frame of measurements that every station can draw from."""
+    """All the measurements for one frame"""
     left_hip, right_hip = xy(landmarks, L_HIP, w, h), xy(landmarks, R_HIP, w, h)
     hip_mid = (left_hip + right_hip) / 2.0
     shoulders_mid = (xy(landmarks, L_SH, w, h) + xy(landmarks, R_SH, w, h)) / 2.0
@@ -62,7 +61,7 @@ def measure_landmarks(landmarks, w, h, elapsed):
         "left_FPPA": fppa(landmarks, L_HIP, L_KNEE, L_ANK, w, h),
         "right_FPPA": fppa(landmarks, R_HIP, R_KNEE, R_ANK, w, h),
         "trunk_lean": trunk_lean(landmarks, w, h),
-        "trunk_dir": float(np.sign(hip_mid[0] - shoulders_mid[0])),  # +1: hips right of torso
+        "trunk_dir": float(np.sign(hip_mid[0] - shoulders_mid[0])),  # +1 means hips are right of the torso
         "visibility": _min_leg_visibility(landmarks),
     }
 
@@ -76,13 +75,12 @@ def draw_seconds_left(frame, remaining):
 
 def run_capture(cap, landmarker, title, *, measure, should_stop,
                 instruction=None, overlay=None, leg_color=GREEN, show_live=True):
-    """Generic capture loop.
+    """Records frames until should_stop returns True.
 
-    measure(landmarks, w, h, elapsed) -> per-frame dict, appended to records.
-    should_stop(elapsed, records) -> True to finish.
-    instruction(elapsed, records) -> header text (optional).
-    overlay(frame, elapsed, records) -> extra drawing (optional).
-    Returns the records list, or None if the user pressed Q.
+    measure(landmarks, w, h, elapsed) returns the dict saved for each frame.
+    instruction(elapsed, records) returns the header text (optional).
+    overlay(frame, elapsed, records) draws extra stuff (optional).
+    Returns the list of records, or None if Q was pressed.
     """
     start = time.monotonic()
     records = []
@@ -118,11 +116,9 @@ def run_capture(cap, landmarker, title, *, measure, should_stop,
             return records
 
 
-# --------------------------------------------------------------------------- #
-# Signal helpers (pure; operate on the recorded series)
-# --------------------------------------------------------------------------- #
+# Helpers for the recorded data
 def smooth_series(values, n):
-    """Trailing moving average of width n."""
+    """Average of the last n values"""
     if n <= 1 or len(values) < 2:
         return list(values)
     out = []
@@ -133,15 +129,15 @@ def smooth_series(values, n):
 
 
 def baseline_value(values, count=8):
-    """Representative 'standing' value: median of the first `count` samples."""
+    """Standing value, median of the first few samples"""
     head = values[:count] if len(values) >= count else values
     return float(np.median(head)) if head else 0.0
 
 
 def find_squat_reps(series, start_y, min_depth_px, return_band_px=None):
-    """Down-then-up excursions in pixel hip-y (down = larger y).
+    """Finds squats, where hip y goes up then back down (pixel y is flipped).
 
-    Returns a list of (start_index, bottom_index, end_index).
+    Returns a list of (start, bottom, end) indexes.
     """
     if return_band_px is None:
         return_band_px = min_depth_px * 0.4
@@ -163,9 +159,9 @@ def find_squat_reps(series, start_y, min_depth_px, return_band_px=None):
 
 
 def find_jump_cycles(series, start_y, min_rise_px, return_band_px=None):
-    """Up-then-down excursions in pixel hip-y (up = smaller y).
+    """Finds jumps, where hip y goes down then back up (pixel y is flipped).
 
-    Returns a list of (start_index, apex_index, landing_index).
+    Returns a list of (start, top, landing) indexes.
     """
     if return_band_px is None:
         return_band_px = min_rise_px * 0.4
@@ -187,7 +183,7 @@ def find_jump_cycles(series, start_y, min_rise_px, return_band_px=None):
 
 
 def sway_path_length(points):
-    """Total frame-to-frame travel of a sequence of (x, y) points, in pixels."""
+    """Total distance traveled through the points in pixels"""
     if len(points) < 2:
         return 0.0
     pts = np.asarray(points, dtype=np.float64)
@@ -195,7 +191,7 @@ def sway_path_length(points):
 
 
 def sway_ellipse_area(points):
-    """Area (px^2) of the 95% confidence ellipse of the point cloud."""
+    """Area of the 95% confidence ellipse in px^2"""
     if len(points) < 3:
         return 0.0
     pts = np.asarray(points, dtype=np.float64)
@@ -203,5 +199,5 @@ def sway_ellipse_area(points):
     det = np.linalg.det(cov)
     if det <= 0:
         return 0.0
-    # chi-square value for 2 dof at 95% is 5.991
+    # 5.991 is chi-square for 95% with 2 dof
     return float(math.pi * 5.991 * math.sqrt(det))

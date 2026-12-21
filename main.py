@@ -1,7 +1,4 @@
-"""Entry point: build a session with the enabled stations and run it.
-
-Run with:  python main.py
-"""
+"""Run with: python main.py"""
 
 import os
 
@@ -19,11 +16,7 @@ from stations.overhead_reach import OverheadReach
 
 
 def build_stations():
-    """The active station battery, in run order.
-
-    Single-leg squat and balance+hop run once per leg. To debug a single
-    station, comment the others out — skip (S) at runtime also works.
-    """
+    """The tests in the order they run. Comment some out to debug just one."""
     return [
         Landing(),
         DeepSquat(),

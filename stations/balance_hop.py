@@ -1,8 +1,6 @@
-"""Station 5 - Balance + hop: single-leg balance hold then max hops, per leg.
+"""Balance on one leg, then max hops. Runs once per leg.
 
-Per-leg this yields a sway-based balance score and a best hop height. The
-left/right hop heights are combined into a Limb Symmetry Index by the session
-aggregator, not here.
+scoring.py compares the left and right hop heights.
 """
 
 import numpy as np
@@ -30,7 +28,7 @@ def _balance_score(records, baselines):
 
 
 def _best_hop_norm(records, baselines):
-    """Best single-leg hop height as a fraction of leg length."""
+    """Best hop height as a fraction of leg length"""
     hip_y = smooth_series([r["hip_y"] for r in records], SMOOTH_N)
     start_y = baseline_value(hip_y)
     leg_px = baselines.get("leg_length_bl") or 1.0

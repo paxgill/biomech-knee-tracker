@@ -1,43 +1,36 @@
-"""Risk scoring.
+"""Risk scoring. Higher is always worse.
 
-Two layers live here:
-  - per-station math (compute_risk for the landing window, plus shared helpers
-    every station uses: `saturate`, `to_cm`, `risk_band`)
-  - cross-station aggregation into the 10 movement-health metrics + composite
-    (`compute_10_metrics`)
-
-Everything is built from excursion *deltas* / relative changes rather than raw
-absolute 2D angles, which carry large error versus a 3D reference
-(Asaeda et al. 2024). All sub-scores are oriented so that higher = more flagged.
+Scores use the change in angle during a movement instead of the raw angle,
+since raw 2D angles are less accurate (Asaeda et al. 2024).
 """
 
 import numpy as np
 
 from drawing import GREEN, AMBER, RED
 
-# --- saturation references (the value that maps to a score of 100) ---
-SAT_VALGUS = 25.0          # deg of FPPA excursion
-SAT_TRUNK = 20.0           # deg of trunk lean
-SAT_ASYMMETRY = 100.0      # ms of inter-limb contact timing
-SAT_WOBBLE = 0.15          # knee-x stdev, normalized by stance width
-SAT_DEPTH_CM = 20.0        # full squat depth (hip drop)
-SAT_DESCENT_SYM_CM = 5.0   # L/R hip-height difference at squat bottom
-SAT_KNEE_TRACK_CM = 10.0   # knees narrowing toward the midline
+# Values that give a score of 100
+SAT_VALGUS = 25.0          # deg, change in knee angle
+SAT_TRUNK = 20.0           # deg
+SAT_ASYMMETRY = 100.0      # ms between feet landing
+SAT_WOBBLE = 0.15          # knee x std dev / stance width
+SAT_DEPTH_CM = 20.0        # hip drop for a full squat
+SAT_DESCENT_SYM_CM = 5.0   # left/right hip height at the bottom
+SAT_KNEE_TRACK_CM = 10.0   # knees moving inward
 SAT_HIP_ADDUCTION_CM = 10.0
-SAT_PELVIC_DROP_CM = 5.0   # contralateral pelvic drop (Trendelenburg)
-SAT_STEADINESS_CM = 5.0    # single-leg hip-x stdev
-SAT_THIGH_SYM_DEG = 20.0   # L/R knee-angle difference at jump peak
-SAT_FOOT_WIDTH_CM = 10.0   # deviation of landing stance from shoulder width
-SAT_SWAY_PATH_CM = 30.0    # balance hip-path length
-SAT_SWAY_AREA_CM2 = 10.0   # 95% sway ellipse area
-SAT_REACH_ASYM_CM = 20.0   # L/R lateral reach difference
-SAT_WRIST_SYM_CM = 5.0     # L/R wrist-height difference overhead
-SAT_SHOULDER_SYM_CM = 3.0  # L/R shoulder-height difference
-LSI_GOOD = 90.0            # limb symmetry index at/above this is fine
-LSI_FLOOR = 50.0           # LSI at/below this maps to a score of 100
+SAT_PELVIC_DROP_CM = 5.0   # hip dropping on the lifted side
+SAT_STEADINESS_CM = 5.0    # hip x std dev on one leg
+SAT_THIGH_SYM_DEG = 20.0   # left/right knee angle at the top of the jump
+SAT_FOOT_WIDTH_CM = 10.0   # landing stance vs shoulder width
+SAT_SWAY_PATH_CM = 30.0    # how far the hips travel while balancing
+SAT_SWAY_AREA_CM2 = 10.0   # 95% sway ellipse
+SAT_REACH_ASYM_CM = 20.0   # left/right side reach
+SAT_WRIST_SYM_CM = 5.0     # left/right wrist height overhead
+SAT_SHOULDER_SYM_CM = 3.0  # left/right shoulder height
+LSI_GOOD = 90.0            # left/right symmetry %, fine above this
+LSI_FLOOR = 50.0           # scores 100 at or below this
 
-# Single-camera distance is unknown, so pixels are converted to centimetres by
-# assuming an average hip-to-ankle leg length. Approximate by design.
+# One camera can't tell distance, so assume an average leg length
+# to turn pixels into cm. This is only an estimate.
 ASSUMED_LEG_LENGTH_CM = 85.0
 
 
@@ -46,18 +39,18 @@ def _clamp(value, lo=0.0, hi=100.0):
 
 
 def saturate(value, sat):
-    """Map a non-negative raw value to 0-100, saturating at `sat`."""
+    """Scales a value to 0-100, sat or higher gives 100"""
     return _clamp(value / sat * 100.0)
 
 
 def to_cm(pixels, baselines):
-    """Convert a pixel length to approximate centimetres using leg length."""
+    """Pixels to cm (estimate, based on leg length)"""
     leg_px = baselines.get("leg_length_bl") or 1.0
     return pixels * ASSUMED_LEG_LENGTH_CM / leg_px
 
 
 def risk_color_label(score):
-    """BGR color + plain-English band for a 0-100 score."""
+    """Color and label for a score"""
     if score < 30:
         return GREEN, "Low risk"
     if score <= 60:
@@ -66,7 +59,7 @@ def risk_color_label(score):
 
 
 def risk_band(score):
-    """Short band name ('Low' / 'Caution' / 'High' / 'Not tested')."""
+    """Short label for a score"""
     if score is None:
         return "Not tested"
     if score < 30:
@@ -76,19 +69,16 @@ def risk_band(score):
     return "High"
 
 
-# --------------------------------------------------------------------------- #
-# Landing window scoring (unchanged behavior from Phase A)
-# --------------------------------------------------------------------------- #
+# Landing score
 WEIGHTS = {"valgus": 0.40, "trunk": 0.30, "asymmetry": 0.15, "wobble": 0.15}
 WOBBLE_FRAMES = 30
 FLAG_THRESHOLD = 40.0
 
 
 def _foot_contact_timing(window):
-    """When each foot reaches its lowest point, and the gap between them.
+    """Time between each foot hitting its lowest point, and which foot was first.
 
-    OpenCV y grows downward, so the lowest physical position is the maximum
-    pixel-y. Returns (asymmetry_ms, leading_foot).
+    Pixel y goes down, so the lowest point is the max y.
     """
     left_low = int(np.argmax([f["left_ankle_y"] for f in window]))
     right_low = int(np.argmax([f["right_ankle_y"] for f in window]))
@@ -126,7 +116,7 @@ def _landing_flags(valgus, trunk, asymmetry, wobble, deltas, trunk_max, asym_ms,
 
 
 def compute_risk(landing):
-    """Turn a landing window into normalized components and a weighted total."""
+    """Scores the landing window"""
     window = landing["window"]
     contact = window[0]
     peak = window[landing["peak_idx"]]
@@ -163,10 +153,8 @@ def compute_risk(landing):
     }
 
 
-# --------------------------------------------------------------------------- #
-# The 10 movement-health metrics
-# --------------------------------------------------------------------------- #
-# (domain key, short label). Order is the radar/bar order.
+# The 10 metrics
+# (key, label) in the order they show on the charts
 METRIC_DEFS = [
     ("knee_valgus", "Knee valgus"),
     ("sl_knee_control", "SL knee control"),
@@ -185,7 +173,7 @@ _QUALITY_RANK = {"good": 0, "partial": 1, "poor": 2}
 
 
 def lsi_to_score(lsi_percent):
-    """Limb Symmetry Index (%) -> risk score. >=90 is fine, <=50 is worst."""
+    """Turns left/right symmetry % into a risk score"""
     return _clamp((LSI_GOOD - lsi_percent) / (LSI_GOOD - LSI_FLOOR) * 100.0)
 
 
@@ -196,7 +184,7 @@ def _worst_quality(qualities):
 
 
 def _power_lsi(results):
-    """LSI score from the two BalanceHop hop heights, or None."""
+    """Symmetry score from the two hop heights, or None if a side is missing"""
     by_side = {s.get("side"): s for s in results if s.get("kind") == "balance_hop"}
     left, right = by_side.get("L"), by_side.get("R")
     if not (left and right):
@@ -210,7 +198,7 @@ def _power_lsi(results):
 
 
 def _asymmetry_panel(results):
-    """Left/right values for the bilateral metrics, where both sides exist."""
+    """Left and right values for the tests done on both sides"""
     by_key = {(s.get("kind"), s.get("side")): s for s in results}
     panel = {}
     landing = next((s for s in results if s.get("kind") == "landing"), None)
@@ -229,10 +217,9 @@ def _asymmetry_panel(results):
 
 
 def compute_10_metrics(all_scores):
-    """Aggregate non-skipped station scores into the 10 metrics + composite.
+    """Combines the station scores into 10 metrics and a total.
 
-    `all_scores` maps station name -> score dict (skipped stations are absent,
-    so their metrics are simply never contributed and stay "Not tested").
+    Skipped stations aren't in all_scores, so their metrics show "Not tested".
     """
     results = list(all_scores.values())
     quality_by_name = {s["name"]: s.get("capture_quality", "good") for s in results}

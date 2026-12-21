@@ -1,1 +1,6 @@
-# Session data 
+session_*.csv
+session_*.png
+__pycache__/
+*.pyc
+.venv/
+.DS_Store

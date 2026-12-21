@@ -1,7 +1,5 @@
-"""Station 4 - Tuck jump: continuous tuck jumps for 10 s.
-
-The value-add here is technique decline across the bout (fatigue): comparing the
-first few landings against the last few.
+"""Tuck jumps for 10 s. Compares the first landings to the last ones to see
+if form gets worse.
 """
 
 import numpy as np
@@ -15,7 +13,7 @@ from scoring import (saturate, to_cm, _clamp, SAT_VALGUS, SAT_THIGH_SYM_DEG,
 PREP_SECONDS = 3.0
 BOUT_SECONDS = 10.0
 SMOOTH_N = 3
-EDGE_LANDINGS = 3            # how many landings define "early" vs "late"
+EDGE_LANDINGS = 3            # landings to average at the start and end
 
 
 def _landing_valgus(record, baselines):
@@ -25,7 +23,7 @@ def _landing_valgus(record, baselines):
 
 
 def _cycle_timing_ms(records, start, landing):
-    """Gap between when each ankle reaches its lowest point in one cycle."""
+    """Time between each ankle hitting its lowest point"""
     span = range(start, landing + 1)
     left = max(span, key=lambda i: records[i]["left_ankle_y"])
     right = max(span, key=lambda i: records[i]["right_ankle_y"])
@@ -39,7 +37,7 @@ def _foot_width_dev_cm(record, baselines):
 
 
 def _fatigue(values):
-    """Percentage rise from the first few landings to the last few (clipped)."""
+    """Percent increase from the first landings to the last ones"""
     if len(values) < 2 * EDGE_LANDINGS:
         return 0.0
     early = float(np.mean(values[:EDGE_LANDINGS]))

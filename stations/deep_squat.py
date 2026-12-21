@@ -1,7 +1,6 @@
-"""Station 2 - Deep squat: 5 slow bodyweight squats, scored worst-of-reps.
+"""Deep squat: 5 slow squats, scored on the worst rep.
 
-Front-camera limitation: forward lean and heel rise need a side view, so they
-are not scored here.
+Forward lean and heel lift need a side view so they aren't scored.
 """
 
 from stations.base import Station
@@ -16,14 +15,14 @@ TARGET_REPS = 5
 
 
 def _rep_metrics(record, depth_px, baselines):
-    """The five frontal-plane scores at one squat's bottom frame."""
+    """Scores for one squat at the bottom"""
     depth_cm = to_cm(depth_px, baselines)
     valgus_left = baselines.get("left_FPPA_bl", record["left_FPPA"]) - record["left_FPPA"]
     valgus_right = baselines.get("right_FPPA_bl", record["right_FPPA"]) - record["right_FPPA"]
     knee_sep = abs(record["left_knee_x"] - record["right_knee_x"])
     narrowing = max(0.0, baselines.get("stance_width_bl", knee_sep) - knee_sep)
     return {
-        # shallow squats score high (more flagged); 20 cm depth -> 0
+        # shallow squats score higher, 20 cm or deeper is 0
         "depth": saturate(max(0.0, SAT_DEPTH_CM - depth_cm), SAT_DEPTH_CM),
         "symmetry": saturate(to_cm(abs(record["left_hip_y"] - record["right_hip_y"]), baselines),
                              SAT_DESCENT_SYM_CM),

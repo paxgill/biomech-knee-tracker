@@ -1,4 +1,4 @@
-"""Session runner: calibrate once, then walk through the station battery."""
+"""Runs calibration, then each station, then saves"""
 
 import os
 import math
@@ -19,12 +19,12 @@ from report import (save_csv, save_report, save_records_csv,
                     save_combined_profile, save_master_csv, print_profile_summary)
 
 CALIBRATION_SECONDS = 5.0
-POSE_LOST_PAUSE = 2.0       # seconds without a pose before calibration pauses
+POSE_LOST_PAUSE = 2.0       # seconds without a pose before pausing
 RESULT_CARD_SECONDS = 5.0
 
 
 def phase0_instructions(cap, landmarker, stations):
-    """Overview screen listing the station battery. Returns 'start' or 'quit'."""
+    """Start screen with the list of stations"""
     station_lines = [f"  {i + 1}. {s.name}" for i, s in enumerate(stations)]
     lines = (["KNEE INJURY-RISK SCREENER", "",
               "Measures: knee valgus, trunk lean, landing asymmetry, wobble", "",
@@ -53,14 +53,14 @@ def phase0_instructions(cap, landmarker, stations):
 
 
 def _leg_length(landmarks, w, h):
-    """Mean hip-to-ankle length (via the knee) over both legs, in pixels."""
+    """Average hip to ankle length of both legs in pixels"""
     left = dist(landmarks, L_HIP, L_KNEE, w, h) + dist(landmarks, L_KNEE, L_ANK, w, h)
     right = dist(landmarks, R_HIP, R_KNEE, w, h) + dist(landmarks, R_KNEE, R_ANK, w, h)
     return (left + right) / 2.0
 
 
 def _record_calibration_sample(samples, landmarks, w, h, frame):
-    """Append one frame of baseline measurements and draw the live readout."""
+    """Saves one frame of calibration data and draws the live numbers"""
     left = fppa(landmarks, L_HIP, L_KNEE, L_ANK, w, h)
     right = fppa(landmarks, R_HIP, R_KNEE, R_ANK, w, h)
     samples["shoulder"].append(dist(landmarks, L_SH, R_SH, w, h))
@@ -111,7 +111,7 @@ def _finalize_calibration(cap, landmarker, samples):
 
 
 def phase1_calibration(cap, landmarker):
-    """Sample baselines for a few seconds; pause if the body leaves the frame."""
+    """Measures standing position for a few seconds, pauses if you leave the frame"""
     samples = {key: [] for key in ("shoulder", "hip", "left_fppa",
                                     "right_fppa", "stance", "hip_y", "leg_length")}
     elapsed = 0.0
@@ -148,7 +148,7 @@ def phase1_calibration(cap, landmarker):
 
 
 def print_station_score(name, score):
-    """Terminal breakdown of one station's result."""
+    """Prints one station's score"""
     print()
     print(f"--- {name} result ({score.get('capture_quality', 'good')} capture) ---")
     print(f"  Total risk: {score['total']:.0f}/100 ({risk_color_label(score['total'])[1]})")
@@ -159,14 +159,14 @@ def print_station_score(name, score):
 
 
 class Session:
-    """Calibrates once, then runs each station and saves the results."""
+    """Runs all the stations and keeps the results"""
 
     def __init__(self, stations, model_path):
         self.stations = stations
         self.model_path = model_path
         self.baselines = None
-        self.results = {}       # station name -> score dict
-        self.captures = {}      # station name -> raw capture dict
+        self.results = {}       # station name -> score
+        self.captures = {}      # station name -> raw data
 
     def run(self, cap):
         options = build_landmarker_options(self.model_path)
@@ -184,7 +184,7 @@ class Session:
         self._save_all()
 
     def _run_station(self, cap, landmarker, station):
-        """Instruction screen, capture, score, result card. Returns outcome."""
+        """Instructions, capture, score, then the result card"""
         choice = self._show_station_instructions(cap, landmarker, station)
         if choice in ("quit", "skip"):
             return choice
@@ -223,7 +223,7 @@ class Session:
                 return "quit"
 
     def _show_result_card(self, cap, name, score):
-        """Brief on-screen card after a station. Any key / timeout continues."""
+        """Shows the score for a few seconds, any key skips it"""
         color, band = risk_color_label(score["total"])
         lines = [f"Risk {score['total']:.0f} / 100", band] + score["flags"][:3]
         end = time.monotonic() + RESULT_CARD_SECONDS
@@ -238,7 +238,7 @@ class Session:
                 break
 
     def _save_all(self):
-        """Aggregate the 10 metrics, then save the profile + per-station files."""
+        """Saves the profile and each station's files"""
         if not self.results:
             print("No stations completed; nothing to save.")
             return
@@ -252,7 +252,7 @@ class Session:
         print_profile_summary(profile, len(self.stations))
 
     def _save_station_files(self, stamp, score, raw):
-        """Per-station CSV (and the landing detail figure), keyed by kind+side."""
+        """Saves one station's CSV, plus the report image for the landing"""
         suffix = score.get("kind", "station")
         if score.get("side"):
             suffix += f"_{score['side'].lower()}"
@@ -262,5 +262,5 @@ class Session:
             save_report(raw["window"], raw["peak_idx"], score, f"{base}_detail.png")
         elif isinstance(raw, dict) and "balance" in raw:         # balance + hop
             save_records_csv(raw["balance"] + raw["hops"], f"{base}.csv")
-        elif isinstance(raw, list):                              # record-based stations
+        elif isinstance(raw, list):                              # everything else
             save_records_csv(raw, f"{base}.csv")

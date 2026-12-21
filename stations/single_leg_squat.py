@@ -1,7 +1,7 @@
-"""Station 3 - Single-leg squat: 5 mini-squats per leg, run once per side.
+"""Single-leg squat: 5 small squats, once per leg.
 
-SLS is a known MediaPipe failure mode, so smoothing is heavier and
-capture_quality is reported prominently (and downgraded when pose drops out).
+MediaPipe has trouble tracking this one so it gets extra smoothing, and the
+capture quality drops if the pose gets lost.
 """
 
 import numpy as np
@@ -13,9 +13,9 @@ from scoring import (saturate, to_cm, SAT_VALGUS, SAT_PELVIC_DROP_CM,
                      SAT_HIP_ADDUCTION_CM, SAT_TRUNK, SAT_STEADINESS_CM)
 
 SLS_SECONDS = 18.0
-SMOOTH_N = 5                 # heavier than the bilateral squat to absorb wobble
+SMOOTH_N = 5                 # more than the normal squat because of wobble
 LOW_VISIBILITY = 0.5
-MAX_DROP_FRACTION = 0.20     # >20% low-visibility frames -> partial at best
+MAX_DROP_FRACTION = 0.20     # more than 20% bad frames is partial at best
 
 
 def _stance_fields(side):
@@ -25,7 +25,7 @@ def _stance_fields(side):
 
 
 def _knee_medial_offset(record, knee_x_key, ankle_x_key):
-    """How far the knee sits medial of the ankle (positive = caving inward)."""
+    """How far the knee is inside the ankle, positive means caving in"""
     midline = record["hip_x"]
     return abs(record[ankle_x_key] - midline) - abs(record[knee_x_key] - midline)
 
@@ -36,7 +36,7 @@ def _rep_metrics(records, segment, side, baselines):
     stance_y, swing_y, knee_x, ankle_x, fppa_key, fppa_bl = _stance_fields(side)
 
     excursion = baselines.get(fppa_bl, record[fppa_key]) - record[fppa_key]
-    pelvic_drop = max(0.0, record[swing_y] - record[stance_y])   # swing side lower in pixels
+    pelvic_drop = max(0.0, record[swing_y] - record[stance_y])   # lifted side is lower
     adduction = max(0.0, _knee_medial_offset(record, knee_x, ankle_x))
     hip_x = [records[i]["hip_x"] for i in range(start, end + 1)]
     return {

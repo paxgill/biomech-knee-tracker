@@ -1,7 +1,0 @@
-session_*.csv
-session_*_report.png
-*.task
-__pycache__/
-*.pyc
-.venv/
-.DS_Store

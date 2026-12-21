@@ -1,10 +1,10 @@
-"""Session output: per-frame CSV, matplotlib reports, and terminal summaries."""
+"""Saves the CSVs and report images, and prints the summaries"""
 
 import csv
 
 import numpy as np
 import matplotlib
-matplotlib.use("Agg")            # headless backend — must precede the pyplot import
+matplotlib.use("Agg")            # has to come before the pyplot import
 import matplotlib.pyplot as plt
 
 from scoring import SAT_TRUNK, risk_color_label, risk_band
@@ -18,7 +18,7 @@ CSV_COLUMNS = ["timestamp_ms", "left_FPPA", "right_FPPA", "trunk_lean", "hip_y",
 
 
 def save_csv(window, risk, path):
-    """One row per landing-window frame, plus the per-leg valgus deltas."""
+    """One row per frame of the landing"""
     delta_left, delta_right = risk["delta_FPPA_left"], risk["delta_FPPA_right"]
     with open(path, "w", newline="") as handle:
         writer = csv.writer(handle)
@@ -36,7 +36,7 @@ def save_csv(window, risk, path):
 
 
 def save_report(window, peak_idx, risk, path):
-    """Three stacked panels: FPPA traces, trunk lean, and the component bars."""
+    """Landing report: knee angles, trunk lean and the score bars"""
     start = window[0]["timestamp_ms"]
     times = [f["timestamp_ms"] - start for f in window]
     left_fppa = [f["left_FPPA"] for f in window]
@@ -93,7 +93,7 @@ def save_report(window, peak_idx, risk, path):
 
 
 def print_summary(risk):
-    """Terminal recap of the dominant factor and the headline metrics."""
+    """Prints the landing results"""
     dominant = max(((name, value * weight) for name, value, weight in risk["components"]),
                    key=lambda item: item[1])[0]
     print()
@@ -113,9 +113,7 @@ def print_summary(risk):
     print("=" * 54)
 
 
-# --------------------------------------------------------------------------- #
-# Combined movement-health profile (all stations)
-# --------------------------------------------------------------------------- #
+# Combined report for all stations
 def _band_color(score):
     if score is None:
         return "#777777"
@@ -185,7 +183,7 @@ def _draw_asymmetry(ax, asymmetry):
 
 
 def save_combined_profile(profile, path):
-    """Radar + per-metric bars + L/R asymmetry panel as one PNG."""
+    """Saves the radar, metric bars and left/right comparison as one PNG"""
     plt.style.use("dark_background")
     fig = plt.figure(figsize=(13, 12))
     grid = fig.add_gridspec(2, 2, height_ratios=[1.1, 0.85])
@@ -206,7 +204,7 @@ def save_combined_profile(profile, path):
 
 
 def save_master_csv(profile, path):
-    """One row per metric plus a composite row."""
+    """One row per metric plus the total"""
     with open(path, "w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(["metric_name", "raw_value", "normalized_score", "band",
@@ -223,7 +221,7 @@ def save_master_csv(profile, path):
 
 
 def save_records_csv(records, path):
-    """Dump a station's raw per-frame records (sorted columns) to CSV."""
+    """Saves a station's raw frames to CSV"""
     if not records:
         return
     columns = sorted(records[0].keys())
@@ -236,7 +234,7 @@ def save_records_csv(records, path):
 
 
 def print_profile_summary(profile, stations_attempted):
-    """The MOVEMENT HEALTH PROFILE terminal block."""
+    """Prints the final profile"""
     composite = profile["composite"]
     tested = [m for m in profile["metrics"] if m["tested"]]
     top = sorted(tested, key=lambda m: m["score"], reverse=True)[:3]

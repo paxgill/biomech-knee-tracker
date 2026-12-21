@@ -1,7 +1,6 @@
-"""Station 6 - Overhead reach: overhead hold + lateral reaches.
+"""Overhead reach: hold both arms up, then reach to each side.
 
-A front-camera FMS shoulder-mobility proxy. Lateral reach uses motion toward the
-sides (reliable); reach toward the camera is not measured (depth is unreliable).
+Reaching toward the camera isn't measured since depth isn't reliable.
 """
 
 import math
@@ -14,7 +13,7 @@ from scoring import (saturate, to_cm, SAT_WRIST_SYM_CM, SAT_SHOULDER_SYM_CM,
                      SAT_REACH_ASYM_CM)
 
 REACH_SECONDS = 12.0
-OVERHEAD_END = 4.0          # 0-4 s overhead hold, 4-8 s left reach, 8-12 s right reach
+OVERHEAD_END = 4.0          # 0-4 s overhead, 4-8 s left, 8-12 s right
 LEFT_END = 8.0
 
 
@@ -43,7 +42,7 @@ def _arm_extension_px(record):
 
 
 def _max_lateral_reach_px(records):
-    """Largest horizontal hip-to-wrist excursion in a window."""
+    """Farthest sideways distance from hip to wrist"""
     best = 0.0
     for record in records:
         best = max(best, abs(record["left_wrist_x"] - record["hip_x"]),

@@ -1,8 +1,4 @@
-"""All OpenCV rendering: palette, manual skeleton, headers, and text.
-
-No MediaPipe drawing utilities are used anywhere — the skeleton is drawn by hand
-with cv2 lines and circles.
-"""
+"""All the OpenCV drawing: colors, skeleton, headers and text."""
 
 import time
 
@@ -15,7 +11,7 @@ from pose import (detect_pose, L_SH, R_SH, L_HIP, R_HIP,
 WINDOW_NAME = "Biomech Knee Screener"
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 
-# Palette (BGR). GREEN/AMBER/RED double as the risk-band colors in scoring.
+# Colors (BGR), scoring.py also uses GREEN/AMBER/RED for risk levels
 GREEN = (80, 220, 80)
 RED = (60, 60, 235)
 AMBER = (40, 180, 250)
@@ -25,7 +21,7 @@ YELLOW = (40, 220, 250)
 CYAN = (235, 210, 80)
 DARK = (25, 25, 25)
 
-# Skeleton: leg lines are highlighted; everything else is drawn plain.
+# Skeleton lines, legs get highlighted
 LEG_CONNECTIONS = [(L_HIP, L_KNEE), (L_KNEE, L_ANK), (R_HIP, R_KNEE), (R_KNEE, R_ANK)]
 BODY_CONNECTIONS = [
     (L_SH, R_SH), (L_SH, L_HIP), (R_SH, R_HIP), (L_HIP, R_HIP),
@@ -37,7 +33,7 @@ JOINTS = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
 
 
 def draw_skeleton(frame, landmarks, w, h, leg_color=GREEN):
-    """Draw the manual skeleton; hip-knee-ankle lines use `leg_color`."""
+    """Draws the skeleton, leg_color is for the hip-knee-ankle lines"""
     def pixel(index):
         return (int(landmarks[index].x * w), int(landmarks[index].y * h))
 
@@ -52,14 +48,14 @@ def draw_skeleton(frame, landmarks, w, h, leg_color=GREEN):
 
 
 def draw_header(frame, title, instruction):
-    """Title + instruction on a dark strip across the top (always visible)."""
+    """Title and instruction strip across the top"""
     cv2.rectangle(frame, (0, 0), (frame.shape[1], 58), DARK, -1)
     cv2.putText(frame, title, (12, 24), FONT, 0.7, YELLOW, 2)
     cv2.putText(frame, instruction, (12, 48), FONT, 0.52, WHITE, 1)
 
 
 def draw_live_metrics(frame, left_fppa, right_fppa, lean):
-    """Small live FPPA / trunk readouts in the bottom-left corner."""
+    """Live FPPA and trunk lean numbers in the bottom left"""
     h = frame.shape[0]
     cv2.rectangle(frame, (0, h - 70), (250, h), DARK, -1)
     cv2.putText(frame, f"L FPPA: {left_fppa:5.1f} deg", (10, h - 48), FONT, 0.5, CYAN, 1)
@@ -69,7 +65,7 @@ def draw_live_metrics(frame, left_fppa, right_fppa, lean):
 
 def center_lines(frame, lines, y0=None, scale=0.8, gap=42, color=WHITE,
                  highlight_last=False):
-    """Draw a block of horizontally centered text lines."""
+    """Draws lines of text centered on the frame"""
     h, w = frame.shape[:2]
     if y0 is None:
         y0 = h // 2 - (len(lines) * gap) // 2
@@ -83,12 +79,12 @@ def center_lines(frame, lines, y0=None, scale=0.8, gap=42, color=WHITE,
 
 
 def dim(frame, factor=0.45):
-    """Darken a frame so overlaid text stays readable."""
+    """Darkens the frame so text is readable"""
     return (frame.astype(np.float32) * factor).astype(np.uint8)
 
 
 def show_message(cap, landmarker, seconds, lines, leg_color=GREEN):
-    """Show centered text over the live feed for a few seconds. Q -> 'quit'."""
+    """Shows a message over the live feed for a few seconds, returns 'quit' on Q"""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         ok, frame = cap.read()

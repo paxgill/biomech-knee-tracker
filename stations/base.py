@@ -1,32 +1,23 @@
-"""Abstract base class shared by every movement station."""
+"""Base class for the stations"""
 
 from abc import ABC, abstractmethod
 
 
 class Station(ABC):
-    """One movement test: capture raw data, then score it.
-
-    Subclasses set `name` and `instructions`, and implement `run` + `score`.
-    """
+    """One movement test. Subclasses set name and instructions and write run and score."""
 
     name = "Unnamed station"
     instructions = []
 
     @abstractmethod
     def run(self, cap, landmarker, baselines):
-        """Run the capture loop.
-
-        Returns a dict of raw capture data (shape is station-specific), or None
-        if the user pressed Q to quit mid-capture.
-        """
+        """Records the test. Returns the raw data, or None if Q was pressed."""
 
     @abstractmethod
     def score(self, raw_data, baselines):
-        """Turn raw capture data into normalized component scores.
-
-        Returns a dict with at least:
+        """Scores the raw data. Returns a dict with:
             "components": list of (name, score 0-100, weight)
-            "flags":      list of plain-English strings
+            "flags":      list of strings
             "total":      weighted score 0-100
-            "capture_quality": "good" | "partial"
+            "capture_quality": "good", "partial" or "poor"
         """
