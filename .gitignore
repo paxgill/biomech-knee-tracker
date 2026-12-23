@@ -1,6 +1,10 @@
+sessions/
 session_*.csv
 session_*.png
+pose_landmarker_full.task
+pose_landmarker_heavy.task
 __pycache__/
 *.pyc
+.pytest_cache/
 .venv/
 .DS_Store
