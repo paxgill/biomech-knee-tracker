@@ -3,7 +3,7 @@
 import numpy as np
 
 from ..geometry import L_ANK, R_ANK
-from ..signals import bumps, median, still_level
+from ..signals import bumps, latest_still_level, median, still_level
 
 
 # Hips rose at least 17% of leg length in 93 real jumps, and at most 6% while people lifted one leg.
@@ -47,11 +47,15 @@ def knee_in_at_bottom(k, depth, rep, side, baseline):
     return None
 
 
-def airborne(t, k, baseline, min_rise, max_s=1.5):
-    """Jumps, from both feet leaving the floor. Returns (start, top, end) indexes."""
+def airborne(t, k, baseline, min_rise, max_s=1.5, travels=False):
+    """Jumps, from both feet leaving the floor. Returns (start, top, end) indexes.
+
+    travels is for jumping forward and stepping back again, which moves the floor in the picture.
+    """
     rises = []
     for side in "LR":
-        floor = still_level(t, k[f"ankle_y_{side}"], tolerance=0.02 * baseline.leg)
+        level = latest_still_level if travels else still_level
+        floor = level(t, k[f"ankle_y_{side}"], tolerance=0.02 * baseline.leg) if len(t) > 2 else None
         if floor is None:
             return []
         rises.append(floor - k[f"ankle_y_{side}"])

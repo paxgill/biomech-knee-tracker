@@ -53,7 +53,7 @@ class PoseDetector:
                 raise FileNotFoundError(f"Pose model not found: {path}")
         self.model_path, self.confidence = model_path, confidence
         self.faster_path = faster_path      # what to fall back on if this computer can't keep up
-        self._landmarker = None
+        self._landmarker = self._looker = None
         self._last_ms = -1
 
     def __enter__(self):
@@ -64,27 +64,35 @@ class PoseDetector:
         if self._landmarker:
             self._landmarker.close()
             self._landmarker = None
+        if self._looker:
+            self._looker.close()
+            self._looker = None
 
     def restart(self):
         """Fresh tracker with no memory. Call between separate clips."""
+        if self._landmarker:
+            self._landmarker.close()
+            self._landmarker = None
+        self._landmarker = self._make("VIDEO")
+        self._last_ms = -1
+
+    def _make(self, mode):
         # imported here so scoring, reports and the demo work without MediaPipe
         _allow_no_sound()
         from mediapipe.tasks import python as mp_python
         from mediapipe.tasks.python.vision import PoseLandmarker, PoseLandmarkerOptions, RunningMode
-        self.__exit__()
         with open(self.model_path, "rb") as handle:     # avoids path problems on Windows
             model = handle.read()
         options = PoseLandmarkerOptions(
             base_options=mp_python.BaseOptions(model_asset_buffer=model),
-            running_mode=RunningMode.VIDEO, num_poses=1,
+            running_mode=RunningMode[mode], num_poses=1,
             min_pose_detection_confidence=self.confidence,
             min_pose_presence_confidence=self.confidence,
             min_tracking_confidence=self.confidence)
         try:
-            self._landmarker = PoseLandmarker.create_from_options(options)
+            return PoseLandmarker.create_from_options(options)
         except (RuntimeError, ValueError) as error:
             raise ModelError(f"{self.model_path} isn't a working pose model. Try downloading it again.") from error
-        self._last_ms = -1
 
     def go_faster(self):
         """Changes to the lighter model. False if there isn't one."""
@@ -93,6 +101,16 @@ class PoseDetector:
         self.model_path, self.faster_path = self.faster_path, None
         self.restart()
         return True
+
+    def somebody_else(self, frame):
+        """Points of a person in a single picture, or None. Remembers nothing from the last one."""
+        import mediapipe as mp
+        if self._looker is None:
+            self._looker = self._make("IMAGE")
+        image = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        found = self._looker.detect(image).pose_landmarks
+        h, w = frame.shape[:2]
+        return np.array([[p.x * w, p.y * h] for p in found[0]]) if found else None
 
     def detect(self, frame, t):
         import mediapipe as mp

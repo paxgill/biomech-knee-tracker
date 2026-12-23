@@ -13,7 +13,7 @@ pip install -r requirements.txt
 python main.py
 ```
 
-Stand 8 to 10 feet back, facing the camera, with your whole body in the picture and room to raise your arms. For the jump, leave some floor in front of your feet in the picture too. Be the only person in view, since it follows one body and can jump to someone else. Light should be in front of you, not behind.
+Stand 8 to 10 feet back, facing the camera, with your whole body in the picture and room to raise your arms. For the jump, leave some floor in front of your feet in the picture too. Be the only person in view. If someone else walks in, or the tracking jumps to them, the test pauses until it's just you, and that part is left out. Light should be in front of you, not behind.
 
 No camera? This plays a simulated person through every test and writes a report:
 
@@ -29,7 +29,7 @@ SPACE starts a test, S skips it, R on a result card does it again. Q quits witho
 
 | Test | Looks at |
 |---|---|
-| Jump landing | Knees moving inward, trunk lean, left/right timing, knee wobble |
+| Jump landing, 3 times | Knees moving inward, trunk lean, left/right timing, knee wobble, averaged |
 | Deep squat | Depth, level hips, knees, trunk lean |
 | Single-leg squat (each leg) | Knee control, hip drop, steadiness |
 | Tuck jumps, 10 s | Landings, level thighs, and whether form slips as you tire |
@@ -78,6 +78,10 @@ I ran it on films from [COMFI](https://zenodo.org/records/18163808) (CC BY 4.0):
 
 Left and right never swapped. Walking, standing, squatting and lifting one leg were never taken for a jump landing, though that rule was set using all 18 people.
 
+One landing varies a lot from the next, so the test takes three and scores the average. Compared with each person's own usual landing, that cut the average knee error from 2.9° to 2.3° on the 6 people, and from 4.3° to 2.8° on the 12. With only one or two usable landings you still get a score, marked as less certain. A video can have any number of landings.
+
+For the second person, I pasted films of real people into other people's jump films: standing beside, walking through, and taking over after the first one left. Nobody was measured in place of the right person. It can't tell if someone takes your exact spot while you're out of view, and it ignores people far behind you.
+
 Not checked on real people: single-leg squats, one-leg hops, tuck jumps, reach, and 15 seconds of still balance. Nobody in these films had a knee that caves in a lot, so I can't say how well it catches one. The report shows how far off each checked number could be, and says "only simulated" for the rest. If the known error is big enough to change a label, it says "close call". In a deep squat that allows for 13° more than shown, since knees read too far outward. I didn't correct the number itself, because nobody in the films had knees going inward.
 
 ## How far to trust it
@@ -99,7 +103,7 @@ Not checked on real people: single-leg squats, one-leg hops, tuck jumps, reach, 
 `main.py` handles the options. Everything else is in `screener/`:
 
 - `geometry.py`, `signals.py`, `scoring.py` and `stations/` are the math. They never touch a camera, so they can be tested.
-- `detector.py` and `sources.py` handle MediaPipe, webcams and video files. `live.py` runs the camera and the model side by side. `session.py` runs the guided session and `ui.py` draws it.
+- `detector.py` and `sources.py` handle MediaPipe, webcams and video files. `live.py` runs the camera and the model side by side, and `person.py` makes sure it stays with you. `session.py` runs the guided session and `ui.py` draws it.
 - `findings.py`, `history.py`, `report_html.py`, `report_image.py` and `output.py` make the report.
 - `synth.py` is the simulated person used by the demo and the tests. `figure.py` draws it as the moving example.
 

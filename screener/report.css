@@ -63,7 +63,7 @@ h2{font-size:30px}.finding,.test{grid-template-columns:minmax(0,1fr);gap:12px}.l
 .pair{grid-template-columns:1fr;gap:2px}
 .wide::before{content:"Swipe the table sideways for the rest";display:block;position:sticky;left:0;font-size:14px;color:var(--soft);margin-bottom:4px}}
 .axis{fill:var(--ink)}.how{font-size:14.5px;line-height:1.4;color:var(--soft);margin-top:6px}
-.numbers{border-top:0;padding:0}.numbers summary{padding:6px 0}
+.numbers{border-top:0;padding:0}.numbers summary{padding:6px 0}.numbers .scroll+.scroll{margin-top:14px}figure+figure{margin-top:20px}
 @media print{:root{--paper:#fff;--card:#fff;--ink:#14231d;--soft:#4f655b;--rule:#c4d0c9;--left:#2f7fd1;--right:#c2528b;
 --steady:#2f9e62;--watch:#d99a14;--work:#d4502c;--z1:#e4eee8;--z2:#d3e0d9;--z3:#c0d0c8;color-scheme:light}
 @page{margin:14mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}

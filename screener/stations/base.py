@@ -12,6 +12,7 @@ from ..signals import clean, gate, jitter, leaps, seen_fraction
 SIDE_WORD = {"L": "left", "R": "right"}
 # what a turned body fakes. Knees and side lean, not depth, timing or the gap between the knees
 TURN_SENSITIVE = {"knee_in", "knee_over_foot", "trunk", "wobble"}
+INTERRUPTED_S = 0.2
 SHAKY = 0.014                   # knee tracking noise as a share of leg length, about 1.2 cm
 
 
@@ -82,6 +83,8 @@ class Station(ABC):
             blocked = f"The joints this test needs were only tracked {seen:.0%} of the time."
             if L_ANK in self.joints and seen_fraction(gated, (L_ANK, R_ANK)) < 0.6 <= seen_fraction(gated, SHOULDERS):
                 blocked += " Your feet were out of the picture or hidden, so step back and tilt the camera down."
+            if track.interrupted > 0.3 * track.duration:
+                blocked = self._interruption(track) + " Do it again with only you in the picture."
         if blocked:
             return {**base, "total": None, "band": band(None), "band_from": None, "components": [], "domain": {},
                     "sides": {}, "extra": {}, "chart": {}, "reps": 0, "quality": "poor",
@@ -97,7 +100,9 @@ class Station(ABC):
         out = self.analyse(cleaned, k, baseline)
         shaky = max(k["jitter"]["knee_in_L"], k["jitter"]["knee_in_R"]) > SHAKY * baseline.leg
         notes = out.pop("notes", [])
-        if leaps(gated, baseline.leg) >= 2:
+        if track.interrupted > INTERRUPTED_S:
+            notes = notes + [self._interruption(track)]
+        elif leaps(gated, baseline.leg) >= 2:
             notes = notes + ["The tracking jumped around. Make sure you're the only person in view."]
         quality, notes = self._quality(fps, seen, out["reps"], notes, shaky)
         if too_far or unsure:
@@ -112,10 +117,10 @@ class Station(ABC):
             for part in out["components"]:
                 if part["key"] in TURN_SENSITIVE and part["score"] is None:
                     part["reason"] = "you were turned away from the camera"
-            if out["reps"]:
+            if out["reps"] or out["extra"].get("found"):
                 out["flags"] = [f"You were turned away from the camera, so knees and lean weren't measured. "
                                 f"Turn a little to your {way} and do it again."] + [
-                                    f for f in out["flags"] if not f.startswith(("Even", "Soft", "Good"))]
+                                    f for f in out["flags"] if not f.startswith(("Even", "Soft", "Good")) and "couldn't be measured" not in f]
         # what's left could still average out to "looks steady", with the knees never seen
         total = None if too_far else weighted_total(out["components"])
         if total is None and quality != "poor":
@@ -125,6 +130,11 @@ class Station(ABC):
             part["error"] = CHECKED.get((self.kind, part["key"]))
         return {**base, **out, "close_call": close_call(self.kind, out["components"], reason, name), "total": total,
                 "band": name, "band_from": reason, "turned": turned, "quality": quality, "quality_notes": notes}
+
+    @staticmethod
+    def _interruption(track):
+        return (f"Someone else was in view or the tracking left you for {max(1, round(track.interrupted))} s. "
+                "That part wasn't measured.")
 
     def _quality(self, fps, seen, reps, notes, shaky=False):
         level, why = 0, list(notes)
@@ -142,7 +152,7 @@ class Station(ABC):
             why.append("The tracking was shaky, so small differences may not be real. More light or standing closer helps.")
         if self.good_reps and reps < self.good_reps:
             level = max(level, 1 if reps >= self.some_reps else 2)
-            why.append(f"{reps} {self.counts} counted, {self.good_reps} or more is better.")
+            why.append(f"{reps} {self.counts[:-1] if reps == 1 else self.counts} counted, {self.good_reps} or more is better.")
         return ("good", "partial", "poor")[level], why
 
 

@@ -247,6 +247,23 @@ def still_level(t, y, window=0.4, search_s=None, tolerance=None, tallest=False):
     return float(levels[0])
 
 
+def latest_still_level(t, y, window=0.4, tolerance=0.0):
+    """still_level() for someone who keeps changing spots: each frame's most recent calm level"""
+    y = np.asarray(y, float)
+    n = max(3, int(round(window / np.median(np.diff(t)))))
+    if len(y) < n:
+        return np.full(len(y), np.nan if median(y) is None else median(y))
+    view = np.lib.stride_tricks.sliding_window_view(y, n)
+    ranges = view.max(axis=1) - view.min(axis=1)
+    if not np.isfinite(ranges).any():
+        return np.full(len(y), np.nan if median(y) is None else median(y))
+    calm = np.flatnonzero(ranges <= max(tolerance, 2.0 * float(np.nanmin(ranges))))
+    levels = np.median(view[calm], axis=1)
+    # frame i knows the windows that have ended by then. Before the first one, use that one
+    last = np.searchsorted(calm + n - 1, np.arange(len(y)), side="right") - 1
+    return levels[np.maximum(last, 0)]
+
+
 def touchdown(t, foot_y, start, stop, share=0.5):
     """Time a falling foot stops, between two indexes, or None.
 

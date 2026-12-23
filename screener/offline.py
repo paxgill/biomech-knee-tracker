@@ -7,6 +7,7 @@ import numpy as np
 from .geometry import DEFAULT_LEG_CM, L_ANK, LEGS, R_ANK, SHOULDERS, kinematics, make_baseline
 from .session import Recorder
 from .signals import clean, median
+from .person import LOOK_EVERY_S, OnePerson
 from .sources import video_frames
 
 VIDEO_TYPES = (".mp4", ".mov", ".avi", ".m4v", ".mkv", ".webm")
@@ -15,12 +16,16 @@ STANDING_S = 0.8
 
 def track_video(path, detector, mirrored=False, fps=None, progress=None):
     """Runs the pose detector over a whole file. Returns a raw Track."""
+    if hasattr(detector, "somebody_else"):
+        detector = OnePerson(detector, LOOK_EVERY_S / 2, background=False)
     if hasattr(detector, "restart"):
         detector.restart()
     recorder, size = Recorder(detector), (0, 0)
     for frame, t in video_frames(path, mirrored, fps):
         size = (frame.shape[1], frame.shape[0])
         recorder.add(t, detector.detect(frame, t))
+        if len(recorder.t) == 1 and hasattr(detector, "lock"):
+            detector.lock()
         if progress and len(recorder.t) % 100 == 0:
             progress(len(recorder.t))
     if not recorder.t:

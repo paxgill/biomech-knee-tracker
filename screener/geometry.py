@@ -114,6 +114,7 @@ class Track:
     source_fps: float = 0.0     # real rate, kept when a track is resampled
     knee_delay: float = 0.0     # seconds the tracked knees trail the tracked toes, from the detector
     turn: np.ndarray = None     # (n,) degrees turned toward your own left, NaN or None if unknown
+    interrupted: float = 0.0    # seconds left out because someone else was in view or tracking left you
 
     def __len__(self):
         return len(self.t)
@@ -194,7 +195,7 @@ def kinematics(points, leg_px=None, thigh_px=None):
         out[f"ankle_y_{side}"] = p[:, ankle, 1]
         # people land toes first and the ankle keeps dropping after that, so timing uses the toes
         toe = p[:, L_TOE if side == "L" else R_TOE, 1]
-        out[f"foot_y_{side}"] = toe if np.isfinite(toe).mean() > 0.9 else p[:, ankle, 1]
+        out[f"foot_y_{side}"] = toe if np.isfinite(toe).sum() > 0.9 * np.isfinite(p[:, ankle, 1]).sum() else p[:, ankle, 1]
         out[f"knee_y_{side}"] = p[:, knee, 1]
         out[f"hip_y_{side}"] = p[:, hip, 1]
     out["ankle_sep"] = np.abs(p[:, L_ANK, 0] - p[:, R_ANK, 0])

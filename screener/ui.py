@@ -286,7 +286,7 @@ def ready_screen(frame, points, name, cue, number, share, hint=None, slug=None, 
 def capture_screen(frame, points, name, cue, number=None, progress=None, count=None, live=None,
                    hint=None, flash=False, goal=0, slug=None, t=0.0):
     """While you move: picture, time left, count, and one cue. flash is right after a rep counted."""
-    canvas = base(frame, points, 340, live=live, frame_color=GOOD if flash else None)
+    canvas = base(frame, points, 340, live=live, frame_color=CARE if hint else GOOD if flash else None)
     size = fit(name.upper(), "head", 40, 284)
     put(canvas, name.upper(), 28, 14, size, MUTED)
     cv2.circle(canvas, (40, 78), 9, _bgr(HARD), -1, cv2.LINE_AA)
@@ -295,7 +295,7 @@ def capture_screen(frame, points, name, cue, number=None, progress=None, count=N
         put(canvas, str(number), 170, 66, 220 if number < 100 else 150, COURT, align="center")
         put(canvas, "seconds left", 170, 304, 34, MUTED, "semi", "center")
     elif slug:
-        figure.draw(canvas, slug, t, 20, 110, 300, 440, FIGURE)
+        figure.draw(canvas, slug, t, 20, 100, 300, 440 if count is None else 260, FIGURE)
     if progress is not None:
         _bar(canvas, 28, 356, 284, progress)
     if count is not None:

@@ -157,8 +157,9 @@ class Figure:
                 rise = 4 * cm * v * (1 - v) * self.px
         return self._one_leg(side, drop=dip, rise=rise, arms="hips")
 
-    def landing(self, t, first=1.5):
-        """Jump, land with a crouch, jump straight up, land again"""
+    def landing(self, t, first=1.5, every=3.8):
+        """Jump, land with a crouch, jump straight up, land again. Three times."""
+        t -= every * min(max(int((t - first + 0.8) // every), 0), 2)
         who, px = self.person, self.px
         air, down = 0.40, 0.45
         gap = who.foot_gap_ms / 1000.0
@@ -236,7 +237,7 @@ def record(figure, station=None, fps=30.0, noise_px=0.0, seconds=3.0, seed=0, le
     if station is None:
         parts.append(("stand", seconds, "stand"))
     else:
-        parts += [(p.name, 5.0 if p.event else p.seconds, station.slug) for p in station.phases]
+        parts += [(p.name, 13.0 if p.event else p.seconds, station.slug) for p in station.phases]
     for name, length, slug in parts:
         for i in range(int(round(length * fps))):
             t = i / fps

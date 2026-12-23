@@ -111,6 +111,13 @@ class LivePipeline:
             self._generation += 1
             return self.detector.go_faster()
 
+    def lock(self):
+        """From here on only the person being followed now counts"""
+        getattr(self.detector, "lock", lambda: None)()
+
+    def unlock(self):
+        getattr(self.detector, "unlock", lambda: None)()
+
     def cue(self, slug, phase):
         self.source.cue(slug, phase)
 
@@ -138,3 +145,4 @@ class LivePipeline:
         self._found.stop()
         for thread in self._threads:
             thread.join(timeout=3.0)
+        getattr(self.detector, "close", lambda: None)()

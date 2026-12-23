@@ -9,6 +9,7 @@ import numpy as np
 
 from .findings import build_summary
 from .scoring import STEADY, THRESHOLDS, WATCH, WORK
+from .stations.base import rounded
 from .ui import ASSETS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -172,12 +173,20 @@ def _chart(result):
     kind = chart.get("type")
     left, right = "var(--left)", "var(--right)"
     if kind == "landing":
-        return _line_chart("Your knees through the landing",
+        landings, each = result["extra"].get("landings", []), ""
+        if len(landings) > 1:
+            each = _line_chart("Your knees in each landing", list(range(1, len(landings) + 1)),
+                               [("Left knee", left, rounded([r["knee_in_L"] for r in landings], 1)),
+                                ("Right knee", right, rounded([r["knee_in_R"] for r in landings], 1))],
+                               "(landing)", "deg", dots=True, whole=True, axes=("landing number", "degrees inward"),
+                               how="Up means inward. The score uses the average of these, because one landing varies a lot from the next.")
+        which = f"landing {chart['number']} of {chart['of']}" if len(landings) > 1 else "the landing"
+        return "<div>" + each + _line_chart(f"Your knees through {which}",
                            chart["t"], [("Left knee", left, chart["L"]), ("Right knee", right, chart["R"])],
                            "ms", "deg", [(0, "feet touch"), (chart["deepest"], "deepest")],
                            axes=("milliseconds from when your feet touch", "degrees inward"),
                            how="Up means the knee moved toward the other knee, below 0 means outward. "
-                               "The score uses the climb between the two marked lines.")
+                               "The score uses the climb between the two marked lines.") + "</div>"
     if kind == "landings" and len(chart["at"]) > 1:
         numbers = list(range(1, len(chart["at"]) + 1))
         return _line_chart("Your knees at each landing", numbers,
@@ -312,6 +321,15 @@ def _close_call(r):
             f"{_with_unit(more, unit, 0)} more than shown, which is enough to change this label.</li>")
 
 
+def _each_landing(landings):
+    rows = "".join(f'<tr><td>{i}{"" if r["used"] else ", left out"}</td>'
+                   + "".join(f'<td class="n">{_with_unit(r[key], unit, digits)}</td>' for key, unit, digits in
+                             (("knee_in_L", "deg", 1), ("knee_in_R", "deg", 1), ("trunk", "deg", 1), ("timing_ms", "ms", 0)))
+                   + "</tr>" for i, r in enumerate(landings, 1))
+    return ('<div class="scroll"><table><tr><th>Landing</th><th class="n">Left knee</th><th class="n">Right knee</th>'
+            f'<th class="n">Trunk lean</th><th class="n">Feet apart</th></tr>{rows}</table></div>')
+
+
 def _tests(results):
     out = ['<section><h2>Test by test</h2>']
     for r in results:
@@ -324,6 +342,8 @@ def _tests(results):
         table = (f'<details class="numbers"><summary>Show the numbers</summary><div class="scroll"><table><tr><th>Measured</th>'
                  f'<th class="n">Value</th><th class="n">Score</th><th class="n">Could be off by</th>'
                  f'<th class="n">Share of score</th></tr>{rows}</table></div></details>' if rows else "")
+        if table and len(r["extra"].get("landings", [])) > 1:
+            table = table.replace("</details>", _each_landing(r["extra"]["landings"]) + "</details>")
         total = "" if r["total"] is None else (f'<span class="soft">{r["total"]:.0f} of 100 on average'
                                                  + (f', label set by {escape(r["band_from"].lower())}' if r["band_from"] else "")
                                                  + "</span>")
@@ -403,6 +423,7 @@ LIMITS = [
     "\"Could be off by\" comes from 6 healthy adults filmed in a motion capture lab, facing the camera. \"Only simulated\" means it has been tried on made-up people and no real ones.",
     "In deep squats the knees read about 6 deg further outward than they are, so a small inward movement can be missed. The label says \"close call\" when that could matter.",
     "Being turned changes a lot. About 17 deg away from the camera, a squat looked 16 deg more tilted to the side, and one knee read about 30 deg too far in. The app looks for this, but only knows the turn to about 4 deg.",
+    "It stays with one person by where you are, not by who you are. Someone taking your exact spot while you are out of view would be measured instead.",
     "Centimetres are estimates, scaled from an assumed leg length of {leg:.0f} cm.",
     "At 30 pictures a second, foot timing can't be read finer than about 33 milliseconds.",
     "Balance is how your hips move side to side. Swaying toward the camera can't be seen.",

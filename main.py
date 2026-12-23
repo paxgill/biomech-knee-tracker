@@ -113,6 +113,7 @@ def pick_stations(args):
 def run_camera(args):
     from screener.detector import PoseDetector
     from screener.live import LivePipeline
+    from screener.person import OnePerson
     from screener.session import Session
     from screener.sound import Beeper
     from screener.sources import CameraSource
@@ -129,7 +130,7 @@ def run_camera(args):
     try:
         screen = Window()
         with PoseDetector(model, faster_path=find_model("lite") if args.model == "full" else None) as detector:
-            live = LivePipeline(source, detector)
+            live = LivePipeline(source, OnePerson(detector))
             try:
                 session = Session(pick_stations(args), live, live, screen, beeper=Beeper(not args.mute),
                                   hands_free=args.hands_free, ready_s=args.ready_seconds, leg_cm=args.leg_cm)

@@ -112,7 +112,8 @@ def save_landing_image(result, path):
     with plt.rc_context(STYLE):
         fig, axes = plt.subplots(3, 1, figsize=(9, 10.5), height_ratios=[1.2, 1, 0.9])
         total = "not measured" if result["total"] is None else f"{result['total']:.0f} of 100, {result['band'].lower()}"
-        fig.suptitle(f"Jump landing: {total}", fontsize=15, fontweight="bold", x=0.07, ha="left")
+        which = f" (curves: landing {chart['number']} of {chart['of']})" if chart.get("of", 1) > 1 else ""
+        fig.suptitle(f"Jump landing: {total}{which}", fontsize=15, fontweight="bold", x=0.07, ha="left")
         axes[0].plot(t, _values(chart["L"]), color=LEFT, lw=2, label="Left knee")
         axes[0].plot(t, _values(chart["R"]), color=RIGHT, lw=2, label="Right knee")
         axes[0].set_ylabel("Knee inward (deg)")

@@ -10,8 +10,10 @@ from datetime import datetime
 import numpy as np
 
 from .geometry import (BODY, DEFAULT_LEG_CM, L_ANK, L_HIP, L_SH, L_WRIST, NOSE, R_ANK, R_HIP,
-                       R_SH, R_WRIST, TURN_UNSURE, Track, empty_landmarks, kinematics, make_baseline)
+                       R_SH, R_WRIST, TURN_UNSURE, Track, empty_landmarks, kinematics,
+                       leg_length, make_baseline)
 from .signals import MIN_VISIBILITY, OneEuro, gate
+from .person import MOVED, OTHER
 from .sources import CameraLost
 from . import ui
 
@@ -23,6 +25,8 @@ HANDS_FREE_S = 4.0
 SLOW_S = 3.0                # this long under SLOW_FPS on the first screen, and the lighter model takes over
 SLOW_FPS = 20
 TURN_WAIT_S = 10.0          # asking you to turn holds things up this long at most, the check can be wrong
+PAUSE_LIMIT_S = 20.0        # a recording waits this long for someone else to leave
+ALERTS = {OTHER: "Only you in the picture", MOVED: "Go back to your spot"}
 REP_FLASH_S = 1.0           # how long the screen shows that a rep counted
 CHECK_EVERY_S = 0.3         # how often reps are counted live
 
@@ -47,7 +51,7 @@ class Recorder:
     """Collects frames into a Track. A frame with nobody in it is kept as missing."""
 
     def __init__(self, detector=None):
-        self.t, self.xy, self.vis, self.turn, self.phases = [], [], [], [], {}
+        self.t, self.xy, self.vis, self.turn, self.bad, self.phases = [], [], [], [], [], {}
         self.knee_delay = getattr(detector, "knee_delay", 0.0)
 
     def add(self, t, found):
@@ -56,17 +60,34 @@ class Recorder:
         self.xy.append(xy)
         self.vis.append(vis)
         self.turn.append(turn_of(found))
+        self.bad.append(False)
+        since = found[4] if alert_of(found) else None
+        i = len(self.t) - 1
+        # someone is only noticed a moment after walking in, so the frames before go too
+        while since is not None and i >= 0 and self.t[i] >= since and not (self.bad[i] and i < len(self.t) - 2):
+            self.xy[i], self.vis[i] = empty_landmarks()
+            self.turn[i], self.bad[i] = float("nan"), True
+            i -= 1
 
     def track(self, size):
         n = len(self.t)
         return Track(np.array(self.t), np.array(self.xy).reshape(n, 33, 2),
                      np.array(self.vis).reshape(n, 33), size[0], size[1], dict(self.phases),
-                     knee_delay=self.knee_delay, turn=np.array(self.turn, float))
+                     knee_delay=self.knee_delay, turn=np.array(self.turn, float),
+                     interrupted=self._interrupted())
+
+    def _interrupted(self):
+        return float(sum(b - a for a, b, bad in zip(self.t, self.t[1:], self.bad[1:]) if bad))
 
 
 def turn_of(found):
     """Degrees turned away from the camera, NaN if the detector can't tell"""
     return found[2] if found is not None and len(found) > 2 else float("nan")
+
+
+def alert_of(found):
+    """OTHER, MOVED or None"""
+    return found[3] if found is not None and len(found) > 3 else None
 
 
 def framing(found, width, height):
@@ -158,7 +179,15 @@ class Session:
 
     def _in_place(self, found, station=None):
         """(ready, what to do about it). Framing, then room to land, then facing the camera."""
+        if alert_of(found):
+            self._turn_since = None
+            return False, ALERTS[found[3]]
         ok, hint = framing(found, *self.size)
+        if ok and self.baseline:
+            # a different distance would throw off every number that is compared with standing
+            size = leg_length(found[0][None])[0] / self.baseline.leg
+            if not 0.75 < size < 1.33:
+                return False, "Come closer, back to your spot" if size < 1 else "Step back to your spot"
         if ok and station and station.floor_room and not room_to_land(found, self.size[1], station.floor_room):
             ok, hint = False, "Step back, room to land"
         turn, now = self.turned, self._turns[-1][0]
@@ -247,6 +276,8 @@ class Session:
             checks = [(whole, "Whole body in the picture", hint), (whole and not self._is_turned(), "Facing the camera", "" if ok else hint),
                       (whole and self._headroom(found), "Room to raise your arms", "Step back, room for raised arms"),
                       (light > 45, "Enough light", "Too dark, turn on a light")]
+            if alert_of(found):
+                checks.insert(0, (False, "Only you in the picture", hint))
             if fps is not None and not fast:
                 checks.append((False, f"Slow computer, {fps:.0f} pictures a second", "Slow computer. Close other apps"))
             wait = None if ready_since is None or not self.hands_free else math.ceil(HANDS_FREE_S - (t - ready_since))
@@ -331,6 +362,8 @@ class Session:
             while elapsed < CALIBRATION_S:
                 frame, t, found, points = self._next()
                 ok, hint = self._in_place(found)
+                if alert_of(found):
+                    recorder, elapsed = Recorder(self.detector), 0.0    # may have been measuring them
                 if ok:
                     elapsed += min(t - last, 0.5) if last is not None else 0.0
                     recorder.add(t, found)
@@ -414,20 +447,35 @@ class Session:
                 raise Skip()
 
     def _capture(self, station):
-        """Records every phase of a station into one track"""
+        """Records every phase of a station into one track, of the person who is there now"""
+        getattr(self.detector, "lock", lambda: None)()
+        try:
+            return self._record(station)
+        finally:
+            getattr(self.detector, "unlock", lambda: None)()
+
+    def _record(self, station):
         recorder, count, checked, counted = Recorder(self.detector), None, None, None
         for phase in station.phases:
             self.source.cue(station.slug, phase.name)
             if self.beeper:
                 self.beeper.go()
             start = None
-            last_seen = None
+            last_seen = last = None
+            waited = 0.0
             while True:
                 frame, t, found, points = self._next()
                 if start is None:
                     start, last_seen = t, t
                     recorder.phases[phase.name] = (t, t + phase.seconds)
                 recorder.add(t, found)
+                alert = alert_of(found)
+                if alert and last is not None and waited < PAUSE_LIMIT_S:
+                    waited += t - last      # the clock stops until it's just you again
+                    start += t - last
+                    begun, _ = recorder.phases[phase.name]
+                    recorder.phases[phase.name] = (begun, start + phase.seconds)
+                last = t
                 last_seen = t if found is not None else last_seen
                 elapsed = t - start
                 if checked is None or t - checked > CHECK_EVERY_S:
@@ -441,6 +489,7 @@ class Session:
                     if phase.event and station.finished(so_far, self.baseline):
                         break
                 hint = None if t - last_seen < LOST_POSE_S else "Can't see you, step into view"
+                hint = ALERTS.get(alert, hint)
                 paused = self._paused
                 key = self._show(ui.capture_screen,
                     frame, points, station.name, phase.cue,
