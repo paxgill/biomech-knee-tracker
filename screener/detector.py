@@ -5,6 +5,8 @@ Uses VIDEO mode, which tracks between frames and needs rising timestamps.
 """
 
 import os
+import sys
+import types
 
 import cv2
 import numpy as np
@@ -17,6 +19,15 @@ MODEL_PATH = os.path.join(ROOT, "pose_landmarker.task")
 
 class ModelError(Exception):
     """The model file is damaged or isn't a pose model"""
+
+
+def _allow_no_sound():
+    """MediaPipe loads its audio code even for video, and that crashes on a computer with no
+    working sound device. Nothing here uses it, so an empty stand-in is enough."""
+    try:
+        import sounddevice  # noqa: F401
+    except Exception:
+        sys.modules["sounddevice"] = types.ModuleType("sounddevice")
 
 
 class PoseDetector:
@@ -41,6 +52,7 @@ class PoseDetector:
     def restart(self):
         """Fresh tracker with no memory. Call between separate clips."""
         # imported here so scoring, reports and the demo work without MediaPipe
+        _allow_no_sound()
         from mediapipe.tasks import python as mp_python
         from mediapipe.tasks.python.vision import PoseLandmarker, PoseLandmarkerOptions, RunningMode
         self.__exit__()
