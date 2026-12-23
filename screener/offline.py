@@ -17,7 +17,7 @@ def track_video(path, detector, mirrored=False, fps=None, progress=None):
     """Runs the pose detector over a whole file. Returns a raw Track."""
     if hasattr(detector, "restart"):
         detector.restart()
-    recorder, size = Recorder(), (0, 0)
+    recorder, size = Recorder(detector), (0, 0)
     for frame, t in video_frames(path, mirrored, fps):
         size = (frame.shape[1], frame.shape[0])
         recorder.add(t, detector.detect(frame, t))

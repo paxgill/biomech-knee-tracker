@@ -14,6 +14,7 @@ from ..signals import held, median
 class OverheadReach(Station):
     name = "Overhead reach"
     kind = "overhead_reach"
+    turn_matters = False
     joints = ARMS + (L_HIP, R_HIP)
     steps = ["Feet together. Reach both arms straight up, hold.",
              "Then reach out to your LEFT side.",
@@ -64,13 +65,13 @@ class OverheadReach(Station):
             flags.append("Both arms overhead wasn't seen, so it wasn't scored.")
         if gap is None:
             notes.append("A reach to each side wasn't seen.")
-        if (by_key["wrist_level"] or 0) >= 50:
+        if (by_key["wrist_level"] or 0) >= 30:
             flags.append("One arm reached higher than the other.")
-        if (by_key["shoulder_level"] or 0) >= 50:
+        if (by_key["shoulder_level"] or 0) >= 30:
             flags.append("One shoulder sat higher overhead.")
-        if (by_key["reach_height"] or 0) >= 50:
+        if (by_key["reach_height"] or 0) >= 30:
             flags.append(f"Arms got to {reach_pct:.0f}% of straight up.")
-        if (by_key["side_reach"] or 0) >= 50:
+        if (by_key["side_reach"] or 0) >= 30:
             short = "left" if reaches["L"] < reaches["R"] else "right"
             flags.append(f"You reached {gap:.0f} cm less to your {short}.")
         return {

@@ -18,7 +18,7 @@ def session(slugs, keys=None, source=None, **options):
     source = source or DemoSource(draw=False)
     stations = [by_slug()[s] for s in slugs]
     options.setdefault("ready_s", 1.0)
-    return Session(stations, source, source, ui.NoWindow(keys), log=lambda *a: None, **options)
+    return Session(stations, source, source, ui.NoWindow(keys, every=20), log=lambda *a: None, **options)
 
 
 def presses(source, script):
@@ -85,6 +85,52 @@ def test_q_asks_before_throwing_tests_away(answer, kept):
     s = session(["overhead_reach", "deep_squat"], keys, source)
     assert s.run() is kept
     assert len(s.results) == 1
+
+
+def test_carrying_on_after_q_starts_an_interrupted_recording_over():
+    source = DemoSource(draw=False)
+    log, state = [], {"asked": None, "done": False}
+
+    def keys(canvas):
+        if state["asked"] is not None and not state["done"] and source.t - state["asked"] > 15:
+            state["done"] = True        # answered after 15 seconds, longer than the test itself
+            return "c"
+        if state["asked"] is None and source.scene[0] == "tuck_jump" and source.t - source.began > 4:
+            state["asked"] = source.t
+            return "q"
+        return None
+
+    s = session(["overhead_reach", "tuck_jump"], keys, source, hands_free=True)
+    s.log = log.append
+    assert s.run() is True
+    assert any("starts over" in line for line in log)
+    assert s.results["tuck_jump"]["quality"] == "good"
+
+
+def test_the_result_card_waits_while_the_quit_question_is_up():
+    source = DemoSource(draw=False)
+    state = {"asked": None, "answered": None, "next": None}
+
+    def keys(canvas):
+        if state["asked"] is None and source.scene[0] == "result":
+            state["asked"] = source.t
+            return "q"
+        if state["asked"] and not state["answered"] and source.t - state["asked"] > 20:
+            state["answered"] = source.t
+            return "c"
+        if state["answered"] and not state["next"] and source.scene[0] == "instructions":
+            state["next"] = source.t
+        return None
+
+    assert session(["overhead_reach", "deep_squat"], keys, source, hands_free=True).run()
+    assert state["next"] - state["answered"] > 4
+
+
+def test_a_redo_that_is_not_finished_keeps_the_first_result():
+    source = DemoSource(draw=False)
+    s = session(["overhead_reach"], presses(source, {"setup": "space", "instructions": ["space", "s"], "result": "r"}), source)
+    assert s.run() is True
+    assert s.results["overhead_reach"]["band"] != "Not measured"
 
 
 def test_closing_the_window_keeps_finished_tests():
@@ -191,6 +237,40 @@ def test_no_camera_is_a_clear_message(monkeypatch, capsys):
     assert "couldn't open camera 7" in capsys.readouterr().out
 
 
-def test_missing_model_is_a_clear_message(capsys):
-    assert main.main(["--model", "full"]) == 1
-    assert "Download it from" in capsys.readouterr().out
+@pytest.mark.parametrize("name", ["full", "heavy"])
+def test_missing_model_is_a_clear_message(name, monkeypatch, capsys):
+    monkeypatch.setattr(main, "HERE", "/nowhere")
+    assert main.find_model(name) is None
+    said = capsys.readouterr().out
+    assert f"pose_landmarker_{name}/" in said and "lite" in said
+
+
+@pytest.mark.parametrize("fps,changes", [(12, 1), (30, 0)])
+def test_a_slow_computer_changes_to_the_lighter_model_once(fps, changes):
+    class Slow(DemoSource):
+        swaps = 0
+
+        def go_faster(self):
+            self.swaps += 1
+            return self.swaps == 1
+
+    source = Slow(draw=False, fps=fps)
+    s = session(["overhead_reach"], presses(source, {}), source)
+    s.screen.keys = lambda canvas: "space" if source.t > 9 else None
+    s._setup()
+    assert source.swaps >= 1 if changes else source.swaps == 0
+
+
+def test_the_first_screen_only_ticks_what_it_can_see():
+    """An empty room used to get ticks for facing the camera and for room to raise your arms"""
+    source, shown = DemoSource(draw=False), []
+    source.detect = lambda frame, t: None
+    s = session(["landing"], source=source)
+
+    def show(screen, frame, points, checks, *rest, **options):
+        shown.append({label: ok for ok, label, _ in checks})
+        return "closed"
+
+    s.screen.show = show
+    s.run()
+    assert not any(shown[0][x] for x in ("Whole body in the picture", "Facing the camera", "Room to raise your arms"))

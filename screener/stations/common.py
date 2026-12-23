@@ -6,6 +6,11 @@ from ..geometry import L_ANK, R_ANK
 from ..signals import bumps, median, still_level
 
 
+# Hips rose at least 17% of leg length in 93 real jumps, and at most 6% while people lifted one leg.
+JUMP_HIP_RISE = 0.08
+TWO_FEET = 0.2              # lifted less of the time than this, it wasn't a single-leg test
+
+
 def squat_reps(t, k, baseline, min_depth):
     """Finds squats. Returns (reps, depth series in pixels).
 
@@ -44,12 +49,21 @@ def knee_in_at_bottom(k, depth, rep, side, baseline):
 
 def airborne(t, k, baseline, min_rise, max_s=1.5):
     """Jumps, from both feet leaving the floor. Returns (start, top, end) indexes."""
-    ankles = (k["ankle_y_L"] + k["ankle_y_R"]) / 2
-    floor = still_level(t, ankles, tolerance=0.02 * baseline.leg)
-    if floor is None:
-        return []
-    return bumps(t, floor - ankles, min_rise * baseline.leg, 0.35 * min_rise * baseline.leg,
-                 min_s=0.1, max_s=max_s)
+    rises = []
+    for side in "LR":
+        floor = still_level(t, k[f"ankle_y_{side}"], tolerance=0.02 * baseline.leg)
+        if floor is None:
+            return []
+        rises.append(floor - k[f"ankle_y_{side}"])
+    # the lower foot decides, so lifting one leg isn't a jump
+    found = bumps(t, np.minimum(*rises), min_rise * baseline.leg, 0.35 * min_rise * baseline.leg,
+                  min_s=0.1, max_s=max_s, settle=0.25)
+    standing = still_level(t, k["hip_y"], tolerance=0.02 * baseline.leg, tallest=True)
+    if standing is None:
+        return found
+    # a lifted leg can drag the other foot's tracking up with it, but the hips stay put
+    return [(a, top, b) for a, top, b in found
+            if standing - np.nanmin(k["hip_y"][a:b + 1]) > JUMP_HIP_RISE * baseline.leg]
 
 
 def standing_leg_share(xy, side, baseline):

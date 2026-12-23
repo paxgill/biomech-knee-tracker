@@ -30,8 +30,11 @@ THRESHOLDS = {
     "knee_in": Threshold(
         5, 25, "deg", INFORMED,
         "Healthy adults average about 5-11 deg in single-leg squats and landings (Munro 2012), "
-        "so small angles are ordinary. The 25 deg end is a round number."),
-    "trunk": Threshold(5, 20, "deg", OWN, "A few degrees of side lean is normal and within tracking noise."),
+        "so small angles are ordinary. In the 18 healthy adults I checked, 98% of jump landings moved inward "
+        "less than 5 deg. The 25 deg end is a round number."),
+    "trunk": Threshold(5, 20, "deg", INFORMED,
+                       "Healthy adults lean about 5 deg (SD 5) in single-leg squats (Werner 2019). In the 18 healthy "
+                       "adults I checked, 95% of jump landings stayed under 9 deg."),
     "timing": Threshold(0, 100, "ms", OWN,
                         "Counted only beyond one camera frame, since the camera can't see finer than that."),
     "wobble": Threshold(0.5, 3, "cm", OWN, "Side-to-side knee shake left after removing the smooth movement."),
@@ -42,7 +45,9 @@ THRESHOLDS = {
     "knee_track": Threshold(4, 20, "cm", OWN,
                             "How much closer the knees get, compared with the feet, on the way down. "
                             "Set so both knees moving in scores about the same here as on the angle."),
-    "pelvic_drop": Threshold(2, 7, "cm", OWN, "Hip on the lifted side dropping below the standing side. A couple of cm is ordinary."),
+    "pelvic_drop": Threshold(2, 7, "cm", INFORMED,
+                             "Hip on the lifted side dropping below the standing side. Healthy adults average about "
+                             "6 or 7 deg in single-leg squats (Werner 2019), which is near 3 cm across the hips."),
     "knee_over_foot": Threshold(3, 10, "cm", OWN, "Knee drifting inside the standing foot."),
     "steadiness": Threshold(1, 5, "cm", OWN, "Side-to-side hip movement during a rep."),
     "thigh_level": Threshold(3, 15, "cm", OWN,
@@ -51,8 +56,9 @@ THRESHOLDS = {
                             "Feet wider or narrower than shoulders. Idea from the tuck jump assessment."),
     "fatigue": Threshold(5, 40, "points", OWN, "How much the landing score rose from first to last jumps."),
     "sway_speed": Threshold(1, 4, "cm/s", OWN,
-                            "Speed of the hips seen from the front. Force-plate norms don't apply here."),
-    "sway_area": Threshold(3, 20, "cm2", OWN, "Area the hips wander over, seen from the front."),
+                            "Side-to-side speed of the hips. Force-plate norms don't apply here."),
+    "sway_width": Threshold(2, 5, "cm", OWN,
+                            "How wide the hips wander side to side. The same cut-offs as the old sway area, as a width."),
     "wrist_level": Threshold(2, 8, "cm", OWN, "Left/right wrist height with both arms up."),
     "shoulder_level": Threshold(1, 5, "cm", OWN, "Left/right shoulder height, compared with standing."),
     "reach_height": Threshold(95, 60, "% of arm", OWN, "Wrist height above the shoulder. 100% is a straight vertical arm."),
@@ -61,6 +67,39 @@ THRESHOLDS = {
                          "90% left/right match is a common return-to-sport habit, not proof of safety. "
                          "The 50% end is my choice."),
 }
+
+
+# How much (less, more) the true value can be than the one shown. From 6 people kept out of all
+# the tuning, against motion capture and force plates: 95% of errors were within this. Anything
+# not listed has only been tried on simulated people.
+CHECKED = {
+    ("landing", "knee_in"): (-5, 7),
+    ("landing", "timing"): (-34, 28),
+    # Reads knees about 6 deg too far outward. Not corrected, because nobody I checked had knees
+    # going inward, and the error got smaller the straighter the knees were.
+    ("deep_squat", "knee_in"): (-2, 13),
+    ("deep_squat", "squat_depth"): (-2, 2),
+}
+
+
+def close_call(kind, parts, name, result=None):
+    """(measure, less, more) if its known error could change the label, else None.
+
+    name is the measure that set the label, or None if the average did. Then it looks for a
+    main measure that could really be bad enough to beat that label, `result`.
+    """
+    order = (STEADY, WATCH, WORK)
+    for p in parts:
+        error = CHECKED.get((kind, p["key"]))
+        if not error or p["score"] is None:
+            continue
+        ends = [band(score(p["key"], p["value"] + step)) for step in (error[0], 0, error[1])]
+        if name is None and (result not in order or p["key"] not in MAIN
+                             or max(map(order.index, ends)) <= order.index(result)):
+            continue
+        if name in (None, p["name"]) and len(set(ends)) > 1:
+            return (p["name"], *error)
+    return None
 
 
 def clamp(value, lo=0.0, hi=100.0):
@@ -162,9 +201,9 @@ def hop_symmetry(results):
     if not left or not right:
         hopped = {"L": left, "R": right}
         missing = [s for s in "LR" if not hopped[s] and sides[s]["quality"] != "poor"
-                   and not sides[s]["extra"].get("wrong_leg")]
+                   and not sides[s]["extra"].get("wrong_leg") and not sides[s]["extra"].get("two_feet")]
         missing += [s for s in "LR" if not hopped[s] and s not in missing and sides[s]["seen"] >= 0.8
-                    and not sides[s]["extra"].get("wrong_leg")]
+                    and not sides[s]["extra"].get("wrong_leg") and not sides[s]["extra"].get("two_feet")]
         # one leg hopped and the other didn't: no percentage, but worth saying loudly
         one_sided = missing[0] if len(missing) == 1 and (left or right) else None
         return {"lsi": None, "error": None, "score": None, "beyond_error": False, "sources": [],

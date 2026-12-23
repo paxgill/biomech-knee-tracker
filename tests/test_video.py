@@ -1,5 +1,6 @@
 """Video files, plus the real pose model on a real photo"""
 
+import shutil
 import cv2
 import numpy as np
 import pytest
@@ -142,3 +143,13 @@ def test_empty_picture_finds_nobody(detector):
 def test_real_model_over_a_file_keeps_time(portrait, detector, tmp_path):
     track = track_video(write(tmp_path / "v.mp4", [portrait] * 20), detector)
     assert len(track) == 20 and track.vis[:, L_SH].min() > 0.5
+
+
+def test_changing_to_the_lighter_model_keeps_tracking(portrait, tmp_path):
+    from screener.detector import MODEL_PATH
+    first = shutil.copy(MODEL_PATH, tmp_path / "another.task")
+    with PoseDetector(first, faster_path=MODEL_PATH) as d:
+        before = d.detect(portrait, 0.0)
+        assert d.go_faster() and not d.go_faster() and d.model_path == MODEL_PATH
+        after = d.detect(portrait, 0.1)
+    assert np.abs(before[0][L_SH] - after[0][L_SH]).max() < 40

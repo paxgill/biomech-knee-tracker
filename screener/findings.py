@@ -3,7 +3,8 @@
 It says what the camera saw. It never predicts injury.
 """
 
-from .scoring import WATCH, WATCH_FROM, WORK, WORK_FROM, score
+from .geometry import TURN_TOO_FAR, TURN_UNSURE
+from .scoring import CHECKED, MIN_METRICS_FOR_OVERALL, UNMEASURED, WATCH, WATCH_FROM, WORK, WORK_FROM, score
 
 ADVICE = {
     "knee_valgus": ("Your knees moved inward",
@@ -37,7 +38,7 @@ def _evidence(key, results, profile):
                 f"give or take {hop['error']:.0f}."]
     parts = {"knee_valgus": ("knee_in", "knee_track"), "sl_knee_control": ("knee_in", "knee_over_foot"),
              "timing_asymmetry": ("timing",), "reach_asymmetry": ("side_reach",),
-             "postural_control": ("sway_speed", "sway_area"), "pelvic_drop": ("pelvic_drop",),
+             "postural_control": ("sway_speed", "sway_width"), "pelvic_drop": ("pelvic_drop",),
              "trunk_control": ("trunk",), "squat_quality": ("squat_depth", "hip_level"),
              "shoulder_mobility": ("wrist_level", "shoulder_level", "reach_height")}[key]
     lines = []
@@ -56,6 +57,10 @@ def _evidence(key, results, profile):
 def _title(key, results):
     """Names the knee when only one of them moved inward"""
     title = ADVICE[key][0]
+    if key == "squat_quality":
+        high = {c["key"] for r in results if key in r["domain"] for c in r["components"] if (c["score"] or 0) >= WATCH_FROM}
+        return {(True, False): "Your squat was shallow", (False, True): "Your hips weren't level in the squat"}.get(
+            ("squat_depth" in high, "hip_level" in high), title)
     if key not in ("knee_valgus", "sl_knee_control"):
         return title
     if key == "sl_knee_control":
@@ -101,6 +106,8 @@ def build_findings(results, profile):
         headline = "Nothing could be measured this time."
     elif not work and any(r["band"] in (WATCH, WORK) for r in results):
         headline = "Mostly steady. One of the tests below is still worth a look."
+    elif not work and (measured < MIN_METRICS_FOR_OVERALL or all(r["band"] == UNMEASURED for r in results)):
+        headline = "Nothing stood out, but only a little could be measured."
     elif not work:
         headline = "Nothing stood out. Your movement looked steady today."
     else:
@@ -110,3 +117,82 @@ def build_findings(results, profile):
         if work[0]["score"] is not None and work[0]["score"] <= WORK_FROM:
             headline = headline[:-1] + ", mildly." if not rest else headline
     return {"work": work, "good": good, "missing": missing, "headline": headline}
+
+
+# In the summary's "how sure": the measure behind each finding that was compared with a lab
+LAB_CHECKED = {"knee_valgus": "knee_in", "timing_asymmetry": "timing", "squat_quality": "squat_depth"}
+
+
+def _sources(key, results):
+    """Tests that put this metric where it is: the ones with its worst score"""
+    got = [(r["domain"][key], r) for r in results if (r.get("domain") or {}).get(key) is not None]
+    worst = max((v for v, _ in got), default=None)
+    return [r for v, r in got if v == worst]
+
+
+def _how_sure(results, findings):
+    """(level, reasons). Never more than "fairly sure", since this is one camera on one day."""
+    measured = [r for r in results if r["band"] != UNMEASURED]
+    if not measured and not findings["work"]:
+        return "Not sure of anything", ["No test gave a clear enough recording to score."]
+    reasons, doubts, checked = [], 0 if measured else 2, False
+    if findings["work"]:
+        key = findings["work"][0]["key"]
+        behind = _sources(key, results) or [r for r in results if r["kind"] == "balance_hop" and r["quality"] != "good"]
+        measure = LAB_CHECKED.get(key)
+        # a finding can also come from a measure next to the checked one
+        checked = bool(behind) and all((r["kind"], measure) in CHECKED and r["domain"].get(key) == next(
+            (c["score"] for c in r["components"] if c["key"] == measure), None) for r in behind)
+        reasons.append("The first finding uses a measure I checked against a motion capture lab, on 6 healthy adults."
+                       if checked else "The first finding uses a measure that has only been tried on simulated people.")
+        if any(r["quality"] != "good" for r in behind):
+            doubts += 1
+            reasons.append(f"Its recording wasn't clean ({behind[0]['name'].lower()}).")
+    else:
+        reasons.append("Steady means nothing big enough for one camera to see. Small things can be missed.")
+    turned = [r["name"].lower() for r in results if r.get("turned") is not None and abs(r["turned"]) >= TURN_UNSURE]
+    if turned:
+        doubts += 1
+        reasons.append(f"You were turned away from the camera in {_listed(turned)}, which fakes knee and lean numbers.")
+    close = [r["name"].lower() for r in measured if r.get("close_call")]
+    if close:
+        doubts += 1
+        reasons.append(f"Close call in {_listed(close)}: the known error is big enough to change the label.")
+    clean = sum(r["quality"] == "good" for r in results)
+    if clean < len(results) / 2:
+        doubts += 1
+    if doubts >= 2:
+        return "Not very sure", reasons
+    if doubts or not checked:
+        return "Somewhat sure", reasons
+    return "Fairly sure", reasons
+
+
+def _listed(names):
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if len(names) < 4 else f"{len(names)} tests"
+
+
+def build_summary(results, findings):
+    """The report's first screen: {"found": [...], "level": str, "clean": str, "why": [...], "now": [...]}"""
+    results = list(results)
+    found = [f["title"] for f in findings["work"][:3]]
+    if findings["good"]:
+        found.append("Steady: " + ", ".join(g["title"].lower() for g in findings["good"][:4]))
+    if not found:
+        found = ["No test could be scored."]
+    now = []
+    redo = [r for r in results if r["band"] == UNMEASURED]
+    if redo:
+        turned = [r for r in redo if r.get("turned") is not None and abs(r["turned"]) >= TURN_TOO_FAR]
+        names = _listed([r["name"].lower() for r in (turned or redo)])
+        now.append(f"Do {names} again, " + ("facing the camera squarely." if turned else "since it couldn't be scored."
+                                            if len(turned or redo) == 1 else "since they couldn't be scored."))
+    if findings["work"]:
+        now.append(findings["work"][0]["try"])
+        now.append("Run this again in a week or two. One session is only a snapshot.")
+    elif findings["good"]:
+        now.append("Nothing to work on from this. Run it again in a few weeks to see if it holds.")
+    level, why = _how_sure(results, findings)
+    clean = sum(r["quality"] == "good" for r in results)
+    return {"found": found, "level": level, "clean": f"{clean} of {len(results)} recording{'' if len(results) == 1 else 's'} clean",
+            "why": why, "now": now[:3]}

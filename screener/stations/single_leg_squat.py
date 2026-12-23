@@ -6,7 +6,7 @@ The hardest test to track. It also checks you stood on the leg it asked for.
 import numpy as np
 
 from .base import SIDE_WORD, Phase, Station, deg, rounded
-from .common import knee_in_at_bottom, near_bottom, squat_reps, standing_leg_share
+from .common import TWO_FEET, knee_in_at_bottom, near_bottom, squat_reps, standing_leg_share
 from ..geometry import kinematics
 from ..scoring import component, worst_known
 from ..signals import median, minus, size
@@ -17,7 +17,7 @@ MIN_DEPTH = 0.05
 class SingleLegSquat(Station):
     kind = "single_leg_squat"
     good_reps, some_reps = 4, 3
-    counts = "squats"
+    counts, goal = "squats", 5
 
     def __init__(self, side):
         self.side = side
@@ -38,9 +38,10 @@ class SingleLegSquat(Station):
                 if reps else np.arange(len(track)))
         lifted, wrong = standing_leg_share(track.xy[busy], side, baseline)
         wrong_leg = wrong > 0.5
+        two_feet = not wrong_leg and lifted < TWO_FEET
         sign = 1 if side == "R" else -1      # makes "lifted side lower" positive
         rows = []
-        for rep in ([] if wrong_leg else reps):
+        for rep in ([] if wrong_leg or two_feet else reps):
             low = near_bottom(depth, rep)
             span = np.arange(rep[0], rep[2] + 1)
             sway = k["hip_x"][span]
@@ -58,7 +59,8 @@ class SingleLegSquat(Station):
         def mid(key):
             return median([np.nan if r[key] is None else r[key] for r in rows])
 
-        none = ("you were on the other leg" if wrong_leg else "no squats found") if not rows else ""
+        none = ("you were on the other leg" if wrong_leg else "both feet looked on the floor" if two_feet
+                else "no squats found") if not rows else ""
         parts = [
             component("Knee moving inward", "knee_in", mid("knee"), 0.30, none),
             component("Hip drop", "pelvic_drop", mid("drop"), 0.30, none),
@@ -73,7 +75,7 @@ class SingleLegSquat(Station):
             notes.append("Your other foot looked close to the floor for part of this.")
         return {
             "components": parts, "reps": len(rows), "notes": notes,
-            "flags": self._flags(wrong_leg, rows, by_key, mid, SIDE_WORD[other]),
+            "flags": self._flags(wrong_leg, two_feet and bool(reps), rows, by_key, mid, SIDE_WORD[other]),
             "domain": {"sl_knee_control": control, "pelvic_drop": by_key["pelvic_drop"],
                        "trunk_control": by_key["trunk"]},
             "sides": {"Knee inward, single-leg squat": {side: mid("knee"), "unit": "deg", "noise": 8.9},
@@ -86,10 +88,12 @@ class SingleLegSquat(Station):
                       "label": "Knee inward, degrees from standing"},
         }
 
-    def _flags(self, wrong_leg, rows, by_key, mid, other):
+    def _flags(self, wrong_leg, two_feet, rows, by_key, mid, other):
         leg = SIDE_WORD[self.side]
         if wrong_leg:
             return [f"It looks like you stood on your {other} leg, so this wasn't scored."]
+        if two_feet:
+            return [f"Both feet looked like they were on the floor. Lift your {other} foot and do it again."]
         if not rows:
             return ["No single-leg squats found, so nothing was scored."]
         notes = []

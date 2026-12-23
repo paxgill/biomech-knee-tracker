@@ -38,8 +38,8 @@ class TuckJump(Station):
         frame_ms = 1000.0 / track.fps
         for start, top, end in airborne(t, k, baseline, MIN_RISE):
             stop = end + int(0.15 * rate)
-            left = touchdown(t, k["ankle_y_L"], top, stop)
-            right = touchdown(t, k["ankle_y_R"], top, stop)
+            left = touchdown(t, k["foot_y_L"], top, stop)
+            right = touchdown(t, k["foot_y_R"], top, stop)
             known = [x for x in (left, right) if x is not None]
             if not known:
                 continue

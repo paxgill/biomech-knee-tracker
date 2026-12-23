@@ -11,10 +11,20 @@ import types
 import cv2
 import numpy as np
 
-from .geometry import N_LANDMARKS
+from .geometry import N_LANDMARKS, body_turn
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODEL_PATH = os.path.join(ROOT, "pose_landmarker.task")
+# The model smooths its own answers over time, enough to trail a fast landing. It judges speed
+# from the timestamps, so a stretched clock makes it smooth less. The app does its own filtering.
+CLOCK_STRETCH = 10
+MODEL_PATH = os.path.join(ROOT, "pose_landmarker.task")          # lite, the one that comes with the app
+
+
+# (offset, gain) that turn a model's 3D hips and shoulders into real degrees. The offsets come from
+# giving it the same people mirrored, the gains from cameras in front of them and about 17 deg to
+# the side (18 people). A model that isn't here doesn't get a turn check.
+TURN = {"pose_landmarker.task": (-1.2, 2.0), "pose_landmarker_lite.task": (-1.2, 2.0),
+        "pose_landmarker_full.task": (3.4, 1.7)}
 
 
 class ModelError(Exception):
@@ -31,12 +41,18 @@ def _allow_no_sound():
 
 
 class PoseDetector:
-    """detect(frame, t) -> (points in pixels, visibility) or None"""
+    """detect(frame, t) -> (points in pixels, visibility, degrees turned) or None"""
 
-    def __init__(self, model_path=MODEL_PATH, confidence=0.6):
-        if not os.path.exists(model_path):
-            raise FileNotFoundError(f"Pose model not found: {model_path}")
+    # Its knees trail its toes by about this much. Checked against motion capture on 12 people:
+    # reading the knees at the touch itself left the landing's knee change about 4 degrees too low.
+    knee_delay = 0.045
+
+    def __init__(self, model_path=MODEL_PATH, confidence=0.6, faster_path=None):
+        for path in (model_path, faster_path):
+            if path and not os.path.exists(path):
+                raise FileNotFoundError(f"Pose model not found: {path}")
         self.model_path, self.confidence = model_path, confidence
+        self.faster_path = faster_path      # what to fall back on if this computer can't keep up
         self._landmarker = None
         self._last_ms = -1
 
@@ -70,16 +86,29 @@ class PoseDetector:
             raise ModelError(f"{self.model_path} isn't a working pose model. Try downloading it again.") from error
         self._last_ms = -1
 
+    def go_faster(self):
+        """Changes to the lighter model. False if there isn't one."""
+        if not self.faster_path:
+            return False
+        self.model_path, self.faster_path = self.faster_path, None
+        self.restart()
+        return True
+
     def detect(self, frame, t):
         import mediapipe as mp
-        ms = max(int(round(t * 1000)), self._last_ms + 1)
+        ms = max(int(round(t * 1000 * CLOCK_STRETCH)), self._last_ms + 1)
         self._last_ms = ms
         image = mp.Image(image_format=mp.ImageFormat.SRGB,
                          data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
-        found = self._landmarker.detect_for_video(image, ms).pose_landmarks
+        result = self._landmarker.detect_for_video(image, ms)
+        found = result.pose_landmarks
         if not found:
             return None
         h, w = frame.shape[:2]
         xy = np.array([[p.x * w, p.y * h] for p in found[0]])
         vis = np.array([p.visibility if p.visibility is not None else 1.0 for p in found[0]])
-        return xy[:N_LANDMARKS], vis[:N_LANDMARKS]
+        fix = TURN.get(os.path.basename(self.model_path))
+        turn = float("nan")
+        if fix and result.pose_world_landmarks:
+            turn = body_turn(np.array([[p.x, p.y, p.z] for p in result.pose_world_landmarks[0]]), *fix)
+        return xy[:N_LANDMARKS], vis[:N_LANDMARKS], turn

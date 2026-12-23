@@ -21,8 +21,9 @@ def parse_args(argv=None):
                                 epilog="Tests: " + ", ".join(slugs))
     p.add_argument("--only", nargs="+", metavar="TEST", choices=slugs, help="run just these tests")
     p.add_argument("--camera", type=int, default=0, metavar="N", help="which camera (0 is the default one)")
-    p.add_argument("--model", default="lite", metavar="NAME",
-                   help="lite (included), full, heavy, or a path to a .task file")
+    p.add_argument("--model", metavar="NAME",
+                   help="lite (included, the default), full or heavy (separate downloads, slower), or a path to a "
+                        ".task file. If full is too slow on this computer, the session changes to lite")
     p.add_argument("--mirrored", action="store_true", help="the camera or video is already mirrored (selfie style)")
     p.add_argument("--hands-free", action="store_true", help="tests start by themselves once you're in view")
     p.add_argument("--ready-seconds", type=float, default=5.0, metavar="S", help="time to get in place after SPACE")
@@ -59,7 +60,7 @@ def parse_args(argv=None):
 def find_model(name):
     """Path of a model, or None after explaining how to get it"""
     from screener.detector import MODEL_PATH
-    if name == "lite":
+    if name in (None, "lite"):
         path = MODEL_PATH
     elif name in ("full", "heavy"):
         path = os.path.join(HERE, f"pose_landmarker_{name}.task")
@@ -67,9 +68,11 @@ def find_model(name):
         path = name
     if os.path.exists(path):
         return path
-    print(f"Error: pose model not found at {path}")
     if name in ("full", "heavy"):
-        print(f"Download it from {MODEL_URL.format(name)}\nand save it as {path}")
+        print(f"Error: the {name} pose model doesn't come with the app. The included one (lite) works without it.\n"
+              f"To use {name}, download it from {MODEL_URL.format(name)}\nand save it as {path}")
+    else:
+        print(f"Error: pose model not found at {path}")
     return None
 
 
@@ -109,6 +112,7 @@ def pick_stations(args):
 
 def run_camera(args):
     from screener.detector import PoseDetector
+    from screener.live import LivePipeline
     from screener.session import Session
     from screener.sound import Beeper
     from screener.sources import CameraSource
@@ -124,10 +128,14 @@ def run_camera(args):
     screen = None
     try:
         screen = Window()
-        with PoseDetector(model) as detector:
-            session = Session(pick_stations(args), source, detector, screen, beeper=Beeper(not args.mute),
-                              hands_free=args.hands_free, ready_s=args.ready_seconds, leg_cm=args.leg_cm)
-            keep = session.run()
+        with PoseDetector(model, faster_path=find_model("lite") if args.model == "full" else None) as detector:
+            live = LivePipeline(source, detector)
+            try:
+                session = Session(pick_stations(args), live, live, screen, beeper=Beeper(not args.mute),
+                                  hands_free=args.hands_free, ready_s=args.ready_seconds, leg_cm=args.leg_cm)
+                keep = session.run()
+            finally:
+                live.close()        # before the model closes, its thread may still be using it
     finally:
         source.close()
         if screen:

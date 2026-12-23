@@ -26,8 +26,8 @@ def find_landing(t, k, baseline):
     _, top, end = jumps[0]
     rate = 1.0 / np.median(np.diff(t))
     stop = end + int(0.25 * rate)
-    left = touchdown(t, k["ankle_y_L"], top, stop)
-    right = touchdown(t, k["ankle_y_R"], top, stop)
+    left = touchdown(t, k["foot_y_L"], top, stop)
+    right = touchdown(t, k["foot_y_R"], top, stop)
     if left is None and right is None:
         return None
     contact = min(x for x in (left, right) if x is not None)
@@ -48,7 +48,7 @@ class Landing(Station):
     kind = "landing"
     steps = ["Jump forward off both feet.",
              "Land softly, then jump straight up.",
-             "One go. The landing is found for you."]
+             "One go. It stops by itself."]
     phases = [Phase("jump", 25.0, "Jump forward, land, jump up", event=True, countdown=False)]
     cutoff = 12.0
     floor_room = 0.2            # jumping forward moves your feet down the picture
@@ -74,9 +74,11 @@ class Landing(Station):
 
         contact, deepest = land["contact"], land["deepest"]
         window = (t >= contact) & (t <= land["finish"])
-        at_contact = (t >= contact - 0.02) & (t <= contact + 0.04)
+        # a real pose model's knees reach the moment of contact a little after its toes do
+        touched = contact + track.knee_delay
+        at_contact = (t >= touched - 0.02) & (t <= touched + (0.02 if track.knee_delay else 0.04))
         if not at_contact.any():
-            at_contact = np.abs(t - contact) == np.abs(t - contact).min()
+            at_contact = np.abs(t - touched) == np.abs(t - touched).min()
         at_deepest = np.abs(t - t[deepest]) <= 0.05
 
         change, wobble = {}, {}

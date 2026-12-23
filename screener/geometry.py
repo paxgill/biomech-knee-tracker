@@ -5,7 +5,7 @@ your left side is on the right of the image and has the larger x.
 Pixel y grows downward.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -30,6 +30,11 @@ BODY = (NOSE,) + SHOULDERS + LEGS
 MIN_THIGH_FRACTION = 0.35
 # Hips this narrow (vs leg length) mean the person has turned side-on.
 MIN_HIP_FRACTION = 0.08
+
+# Turned further than this, side lean and squat knee angles can't be trusted fully, or at all.
+# On films from about 17 deg off, a squat looked 16 deg of side lean worse, one knee read 32 deg
+# too far in and the other 27 deg too far out. The turn itself is only known to about 4 deg.
+TURN_UNSURE, TURN_TOO_FAR = 8.0, 12.0
 
 # One camera can't measure real distance, so cm values assume this leg length.
 DEFAULT_LEG_CM = 85.0
@@ -107,14 +112,22 @@ class Track:
     height: int
     phases: dict = field(default_factory=dict)      # name -> (start, end) seconds
     source_fps: float = 0.0     # real rate, kept when a track is resampled
+    knee_delay: float = 0.0     # seconds the tracked knees trail the tracked toes, from the detector
+    turn: np.ndarray = None     # (n,) degrees turned toward your own left, NaN or None if unknown
 
     def __len__(self):
         return len(self.t)
 
     def between(self, start, end):
         keep = (self.t >= start) & (self.t < end)
-        return Track(self.t[keep], self.xy[keep], self.vis[keep],
-                     self.width, self.height, self.phases, self.source_fps)
+        return replace(self, t=self.t[keep], xy=self.xy[keep], vis=self.vis[keep],
+                       turn=None if self.turn is None else self.turn[keep])
+
+    @property
+    def turned(self):
+        """Typical turn away from the camera in degrees, or None"""
+        known = np.isfinite(self.turn) if self.turn is not None else np.zeros(1, bool)
+        return float(np.median(self.turn[known])) if known.any() else None
 
     @property
     def duration(self):
@@ -126,6 +139,17 @@ class Track:
         if self.source_fps:
             return self.source_fps
         return (len(self.t) - 1) / self.duration if self.duration > 0 else 0.0
+
+
+def body_turn(world, offset, gain):
+    """Degrees the body is turned toward its own left, from the model's 3D joints.
+
+    The model's depth is shy and slightly lopsided. offset and gain undo that.
+    """
+    def yaw(a, b):
+        x, _, z = world[a] - world[b]
+        return np.degrees(np.arctan2(z, x))
+    return float(gain * ((yaw(L_HIP, R_HIP) + yaw(L_SH, R_SH)) / 2 - offset))
 
 
 def empty_landmarks():
@@ -168,6 +192,9 @@ def kinematics(points, leg_px=None, thigh_px=None):
         # knee inside the ankle, pixels
         out[f"knee_in_{side}"] = (p[:, knee, 0] - p[:, ankle, 0]) * medial
         out[f"ankle_y_{side}"] = p[:, ankle, 1]
+        # people land toes first and the ankle keeps dropping after that, so timing uses the toes
+        toe = p[:, L_TOE if side == "L" else R_TOE, 1]
+        out[f"foot_y_{side}"] = toe if np.isfinite(toe).mean() > 0.9 else p[:, ankle, 1]
         out[f"knee_y_{side}"] = p[:, knee, 1]
         out[f"hip_y_{side}"] = p[:, hip, 1]
     out["ankle_sep"] = np.abs(p[:, L_ANK, 0] - p[:, R_ANK, 0])

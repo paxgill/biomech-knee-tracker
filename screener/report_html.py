@@ -7,6 +7,7 @@ from html import escape
 
 import numpy as np
 
+from .findings import build_summary
 from .scoring import STEADY, THRESHOLDS, WATCH, WORK
 from .ui import ASSETS
 
@@ -32,6 +33,8 @@ document.querySelectorAll('figure[data-chart]').forEach(function(f){
   tip.style.left=Math.min(Math.max(0,left+12),b.width-tip.offsetWidth)+'px';}
  function out(){line.style.opacity=0;tip.style.opacity=0}
  s.addEventListener('pointermove',move);s.addEventListener('pointerdown',move);s.addEventListener('pointerleave',out)});
+// paper can't be clicked open
+window.addEventListener('beforeprint',function(){document.querySelectorAll('details').forEach(function(d){d.open=true})});
 """
 
 
@@ -64,7 +67,7 @@ def _with_unit(value, unit, digits=1):
 
 # Charts, drawn in a small viewBox so the text stays readable on a phone
 
-W, H, PAD_L, PAD_B, PAD_T = 380, 210, 34, 26, 12
+W, H, PAD_L, PAD_B, PAD_T = 380, 250, 36, 42, 34
 
 
 def _ticks(low, high, count=4):
@@ -78,8 +81,9 @@ def _ticks(low, high, count=4):
     return [float(i * step) + 0.0 for i in np.arange(first, np.floor(high / step + 1e-9) + 1)]
 
 
-def _line_chart(caption, x, series, xunit, yunit, marks=(), dots=False):
-    """series: [(name, css color, values)]. marks: [(x, label)] vertical lines."""
+def _line_chart(caption, x, series, xunit, yunit, marks=(), dots=False, axes=("", ""), how="", whole=False):
+    """series: [(name, css color, values)]. marks: [(x, label)] vertical lines. axes: names for (x, y).
+    how: a sentence on reading it. whole: x only makes sense as whole numbers."""
     known = [v for _, _, ys in series for v in ys if v is not None]
     if len(x) < 2 or not known:
         return ""
@@ -94,18 +98,21 @@ def _line_chart(caption, x, series, xunit, yunit, marks=(), dots=False):
     def py(v):
         return PAD_T + (high - v) / (high - low) * (H - PAD_T - PAD_B)
 
-    out = []
+    out = [f'<text class="axis" x="0" y="14">{escape(axes[1])}</text>',
+           f'<text class="axis" x="{(PAD_L + W - 8) / 2:.0f}" y="{H - 4}" text-anchor="middle">{escape(axes[0])}</text>']
     for tick in _ticks(low, high):
         heavy = ' stroke-width="1.5"' if tick == 0 else ""
         out.append(f'<line x1="{PAD_L}" x2="{W - 8}" y1="{py(tick):.1f}" y2="{py(tick):.1f}" stroke="var(--rule)"{heavy}/>'
                    f'<text x="{PAD_L - 6}" y="{py(tick) + 4:.1f}" text-anchor="end">{tick:g}</text>')
-    for tick in _ticks(x0, x1, 5):
-        out.append(f'<text x="{px(tick):.1f}" y="{H - 9}" text-anchor="middle">{tick:g}</text>')
+    for tick in (t for t in _ticks(x0, x1, 5) if not whole or t == int(t)):
+        out.append(f'<text x="{px(tick):.1f}" y="{H - PAD_B + 17}" text-anchor="middle">{tick:g}</text>')
     for i, (at, label) in enumerate(marks):
         if x0 <= at <= x1:
             out.append(f'<line x1="{px(at):.1f}" x2="{px(at):.1f}" y1="{PAD_T}" y2="{H - PAD_B}" stroke="var(--soft)"/>')
             if label:
-                out.append(f'<text x="{px(at) + 4:.1f}" y="{PAD_T + 9}">{escape(label)}</text>')
+                # first label left of its line and the next one right, so close lines don't collide
+                step, anchor = (4, "start") if i % 2 else (-4, "end")
+                out.append(f'<text x="{px(at) + step:.1f}" y="{PAD_T + 9}" text-anchor="{anchor}">{escape(label)}</text>')
     for name, color, ys in series:
         path, pen = [], "M"
         for a, b in zip(x, ys):
@@ -125,7 +132,11 @@ def _line_chart(caption, x, series, xunit, yunit, marks=(), dots=False):
     return (f'<figure data-chart="{escape(json.dumps(data))}"><figcaption>{escape(caption)}</figcaption>{legend}'
             f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="{escape(caption)}">{"".join(out)}'
             f'<line class="cross" y1="{PAD_T}" y2="{H - PAD_B}" stroke="var(--ink)" style="opacity:0"/></svg>'
-            f'<div class="tip"></div></figure>')
+            f'<div class="tip"></div>{_how(how)}</figure>')
+
+
+def _how(text):
+    return f'<p class="how">{escape(text)}</p>' if text else ""
 
 
 def _sway_chart(chart, side):
@@ -153,7 +164,7 @@ def _sway_chart(chart, side):
     caption = "Where your hips wandered while balancing, seen from the front"
     return (f'<figure><figcaption>{caption}</figcaption><svg viewBox="0 0 400 {size}" role="img" aria-label="{caption}">'
             f'{ring_svg}<path d="{path}" fill="none" stroke="var(--{side})" stroke-width="1.5" stroke-linejoin="round"/>'
-            f'{bars}</svg></figure>')
+            f'{bars}</svg>{_how("The line is the path your hips took. A small knot in the middle is steady. Rings show the distance from the middle.")}</figure>')
 
 
 def _chart(result):
@@ -161,22 +172,28 @@ def _chart(result):
     kind = chart.get("type")
     left, right = "var(--left)", "var(--right)"
     if kind == "landing":
-        return _line_chart("Knee inward through the landing, degrees. Time is milliseconds from first contact.",
+        return _line_chart("Your knees through the landing",
                            chart["t"], [("Left knee", left, chart["L"]), ("Right knee", right, chart["R"])],
-                           "ms", "deg", [(0, "contact"), (chart["deepest"], "deepest")])
+                           "ms", "deg", [(0, "feet touch"), (chart["deepest"], "deepest")],
+                           axes=("milliseconds from when your feet touch", "degrees inward"),
+                           how="Up means the knee moved toward the other knee, below 0 means outward. "
+                               "The score uses the climb between the two marked lines.")
     if kind == "landings" and len(chart["at"]) > 1:
         numbers = list(range(1, len(chart["at"]) + 1))
-        return _line_chart("Knee inward at each landing, degrees", numbers,
+        return _line_chart("Your knees at each landing", numbers,
                            [("Left knee", left, chart["L"]), ("Right knee", right, chart["R"])],
-                           "(landing)", "deg", dots=True)
+                           "(landing)", "deg", dots=True, whole=True, axes=("landing number", "degrees inward"),
+                           how="Up means inward. A line that climbs from left to right means form slipped as you went on.")
     if kind == "reps":
         step = max(1, len(chart["t"]) // 240)
         color = {"L": left, "R": right}.get(result["side"], "var(--ink)")
         unit = "deg" if "degrees" in chart["label"] else "%"
-        return _line_chart(f"{chart['label']}. Time in seconds; lines mark each counted rep." if chart["marks"]
-                           else f"{chart['label']}. Time in seconds.",
-                           chart["t"][::step], [(chart["label"].split(",")[0], color, chart["y"][::step])],
-                           "s", unit, [(m, "") for m in chart["marks"]])
+        title, reading = {
+            "Hip": ("How low your hips went", "Each dip in your squat is a peak here. Upright lines mark the reps that counted."),
+            "Knee": ("Your knee through each squat", "Up means inward, below 0 means outward. Upright lines mark the reps that counted."),
+        }.get(chart["label"].split(" ")[0], ("How high you reached", "100% is a straight arm. It drops when you reach to the sides."))
+        return _line_chart(title, chart["t"][::step], [(chart["label"].split(",")[0], color, chart["y"][::step])],
+                           "s", unit, [(m, "") for m in chart["marks"]], axes=("seconds", chart["label"].replace("Height of the lower wrist above the shoulder", "lower wrist above shoulder")), how=reading)
     if kind == "sway":
         return _sway_chart(chart, "left" if result["side"] == "L" else "right")
     return ""
@@ -185,7 +202,7 @@ def _chart(result):
 # Sections
 
 def _findings(findings):
-    out = ['<section><h2>What stood out</h2>']
+    out = ['<section><h2>What stood out, in detail</h2>']
     if not findings["work"]:
         out.append("<p class='soft'>None of the measured scores reached the watching range.</p>")
     for f in findings["work"][:5]:
@@ -278,20 +295,41 @@ def _sides(profile):
     return "".join(out) + "</section>"
 
 
+def _known_error(c):
+    """How far off the value could be. Even both ways, or not."""
+    if not c.get("error"):
+        return "only simulated"
+    less, more = c["error"]
+    if -less == more:
+        return f"±{_with_unit(more, c['unit'], 0)}"
+    return f"{_num(less, 0)} to +{_with_unit(more, c['unit'], 0)}"
+
+
+def _close_call(r):
+    name, less, more = r["close_call"]
+    unit = next(c["unit"] for c in r["components"] if c["name"] == name)
+    return (f"<li>Close call: the real {escape(name.lower())} could be up to {_with_unit(-less, unit, 0)} less or "
+            f"{_with_unit(more, unit, 0)} more than shown, which is enough to change this label.</li>")
+
+
 def _tests(results):
-    out = ["<section><h2>Test by test</h2>"]
+    out = ['<section><h2>Test by test</h2>']
     for r in results:
         rows = "".join(
-            f'<tr><td>{escape(c["name"])}</td><td class="n">'
-            + (_with_unit(c["value"], c["unit"]) if c["score"] is not None else escape("not measured: " + c["reason"]))
-            + f'</td><td class="n">{"" if c["score"] is None else format(c["score"], ".0f")}</td>'
-              f'<td class="n">{c["weight"]:.0%}</td></tr>' for c in r["components"])
-        table = (f'<div class="scroll"><table><tr><th>Measured</th><th class="n">Value</th><th class="n">Score</th>'
-                 f'<th class="n">Counts</th></tr>{rows}</table></div>' if rows else "")
+            f'<tr><td>{escape(c["name"])}</td>'
+            + (f'<td class="n" colspan="3">{escape("not measured: " + c["reason"])}</td>' if c["score"] is None else
+               f'<td class="n">{_with_unit(c["value"], c["unit"])}</td><td class="n">{c["score"]:.0f}</td>'
+               f'<td class="n">{_known_error(c)}</td>')
+            + f'<td class="n">{c["weight"]:.0%}</td></tr>' for c in r["components"])
+        table = (f'<details class="numbers"><summary>Show the numbers</summary><div class="scroll"><table><tr><th>Measured</th>'
+                 f'<th class="n">Value</th><th class="n">Score</th><th class="n">Could be off by</th>'
+                 f'<th class="n">Share of score</th></tr>{rows}</table></div></details>' if rows else "")
         total = "" if r["total"] is None else (f'<span class="soft">{r["total"]:.0f} of 100 on average'
                                                  + (f', label set by {escape(r["band_from"].lower())}' if r["band_from"] else "")
                                                  + "</span>")
         flags = "".join(f"<li>{_text(f)}</li>" for f in r["flags"])
+        if r.get("close_call"):
+            flags += _close_call(r)
         out.append(f'<div class="test"><div class="testhead"><h3>{escape(r["name"])}</h3>{_band(r["band"])}{total}</div>'
                    f'<div><ul>{flags}</ul>{table}</div>{_chart(r)}</div>')
     return "".join(out) + "</section>"
@@ -345,7 +383,7 @@ def _quality(results, meta):
     word = {"good": "Clean", "partial": "Usable", "poor": "Weak"}
     rows = "".join(
         f'<tr><td>{escape(r["name"])}</td><td>{word[r["quality"]]}</td><td class="n">{r["fps"]:.0f}</td>'
-        f'<td class="n">{r["seen"]:.0%}</td><td>{escape(" ".join(r["quality_notes"]) or "Nothing to report.")}</td></tr>'
+        f'<td class="n">{r["seen"]:.0%}</td><td>{_text(" ".join(r["quality_notes"]) or "Nothing to report.")}</td></tr>'
         for r in results)
     sides = "Videos don't get a left/right check. If a clip was mirrored, score it again with --mirrored." \
         if meta["source"] == "video" else {"confirmed": "You raised your left hand and the camera agreed, so left and right are the right way round.",
@@ -361,10 +399,13 @@ LIMITS = [
     "It doesn't predict injury, diagnose anything, or clear you to return to sport. I found no cut-off that does that reliably.",
     "\"Knee moving inward\" is what one camera sees from the front. It mixes hip turn, foot turn and knee movement, and isn't the true joint angle.",
     "The landing score uses the change from first contact to the deepest point, which Asaeda et al. (2024) found usable with this pose tracker in single-leg landings. The squat and tuck jump angles are compared with standing, which that study did not test.",
-    "Trained raters see the same person's knee angle vary by about 8 to 9 degrees between days (Munro et al. 2012). Smaller changes may be nothing.",
+    "Even measured the same way by one examiner, a knee angle varies by about 8 to 9 degrees between days (Munro et al. 2012). Smaller changes may be nothing.",
+    "\"Could be off by\" comes from 6 healthy adults filmed in a motion capture lab, facing the camera. \"Only simulated\" means it has been tried on made-up people and no real ones.",
+    "In deep squats the knees read about 6 deg further outward than they are, so a small inward movement can be missed. The label says \"close call\" when that could matter.",
+    "Being turned changes a lot. About 17 deg away from the camera, a squat looked 16 deg more tilted to the side, and one knee read about 30 deg too far in. The app looks for this, but only knows the turn to about 4 deg.",
     "Centimetres are estimates, scaled from an assumed leg length of {leg:.0f} cm.",
     "At 30 pictures a second, foot timing can't be read finer than about 33 milliseconds.",
-    "Balance is the movement of your hips seen from the front. Swaying toward the camera can't be seen.",
+    "Balance is how your hips move side to side. Swaying toward the camera can't be seen.",
     "Hop height is how far your hips rise from standing, including going up on your toes. It isn't a lab jump height.",
     "Forward lean and heel lift need a side view, so they aren't scored.",
 ]
@@ -394,12 +435,18 @@ def render_report(results, profile, findings, meta, history=None):
         css = handle.read()
     overall = profile["composite"]
     if overall is None:
-        score = '<div class="num" style="font-size:40px;line-height:1">No overall score</div><span>It needs at least 3 measured metrics.</span>'
+        score = "No overall score. It needs at least 3 measured metrics."
     else:
         reason = profile["composite_band_from"]
-        score = (f'<div class="num">{overall:.0f}</div><span>of 100, the average of {profile["tested_count"]} metrics. '
-                 f'Lower is steadier.</span><span class="verdict">{profile["composite_band"]}'
-                 + (f' because of: {escape(reason.lower())}' if reason else "") + "</span>")
+        score = (f'<b>{overall:.0f}</b> of 100 overall, lower is steadier. <span class="verdict">{profile["composite_band"]}'
+                 + (f' because of: {escape(reason.lower())}' if reason else "") + ".</span>")
+    first = build_summary(results, findings)
+
+    def listed(items):
+        return "<ul>" + "".join(f"<li>{_text(i)}</li>" for i in items) + "</ul>"
+    answers = (f'<div class="answers"><section><h2>What it found</h2>{listed(first["found"])}</section>'
+               f'<section><h2>How sure is it?</h2><p class="level">{first["level"]}. {first["clean"]}.</p>{listed(first["why"])}</section>'
+               f'<section><h2>What now?</h2>{listed(first["now"])}</section></div>')
     demo = ('<div class="demo"><div class="wrap">Demo. This is a simulated person with made-up numbers, not a real session.</div></div>'
             if meta["source"] == "demo" else "")
     source = {"camera": "Webcam session", "video": "Scored from video", "demo": "Simulated demo"}[meta["source"]]
@@ -410,8 +457,8 @@ def render_report(results, profile, findings, meta, history=None):
         f'<title>Movement report, {meta["when"]:%d %b %Y}</title><style>{fonts}{css}</style></head><body>{demo}'
         f'<header><div class="wrap"><div class="meta"><span>Movement screener</span><span>{meta["when"]:%A %d %B %Y, %H:%M}</span>'
         f'<span>{source}</span><span>{len(results)} test{"" if len(results) == 1 else "s"}</span>{note}</div>'
-        f'<div class="top"><h1>{escape(findings["headline"])}</h1><div class="overall">{score}</div></div></div></header>'
-        f'<main class="wrap">{_findings(findings)}{_metrics(profile)}{_sides(profile)}{_tests(results)}'
+        f'<h1>{escape(findings["headline"])}</h1><p class="overall">{score}</p></div></header>'
+        f'<main class="wrap">{answers}{_findings(findings)}{_metrics(profile)}{_sides(profile)}{_tests(results)}'
         f'{_history(*history) if history else ""}{_quality(results, meta)}{_limits(meta)}</main>'
         '<footer><div class="wrap">A training aid made by a student, not a medical device. Stop if something hurts, '
         f'and see a physio or doctor about pain.</div></footer><script>{SCRIPT}</script></body></html>')

@@ -22,7 +22,7 @@ class DeepSquat(Station):
              "Stand fully up between each one."]
     phases = [Phase("squats", 22.0, "5 slow, deep squats")]
     good_reps, some_reps = 4, 3
-    counts = "squats"
+    counts, goal = "squats", 5
 
     def live_count(self, track, baseline):
         return len(squat_reps(track.t, kinematics(track.xy), baseline, MIN_DEPTH)[0])
@@ -81,9 +81,9 @@ class DeepSquat(Station):
                 notes.append(f"{word} knee moved inward {deg(value)} at the bottom.")
         if (by_key["knee_track"] or 0) >= 30:
             notes.append(f"Your knees came {mid('track'):.0f} cm closer together as you went down.")
-        if (by_key["squat_depth"] or 0) >= 50:
+        if (by_key["squat_depth"] or 0) >= 30:
             notes.append(f"Shallow: hips dropped {mid('depth'):.0f}% of leg length.")
-        if (by_key["hip_level"] or 0) >= 50:
+        if (by_key["hip_level"] or 0) >= 30:
             notes.append(f"Hips were {mid('level'):.0f} cm off level at the bottom.")
         if (by_key["trunk"] or 0) >= 30:
             notes.append("Your trunk leaned to one side.")

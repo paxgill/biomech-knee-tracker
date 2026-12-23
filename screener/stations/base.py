@@ -3,11 +3,15 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-from ..geometry import L_ANK, LEGS, R_ANK, SHOULDERS, kinematics
-from ..scoring import band, label, weighted_total
+import numpy as np
+
+from ..geometry import L_ANK, LEGS, R_ANK, SHOULDERS, TURN_TOO_FAR, TURN_UNSURE, kinematics
+from ..scoring import CHECKED, band, close_call, label, weighted_total
 from ..signals import clean, gate, jitter, leaps, seen_fraction
 
 SIDE_WORD = {"L": "left", "R": "right"}
+# what a turned body fakes. Knees and side lean, not depth, timing or the gap between the knees
+TURN_SENSITIVE = {"knee_in", "knee_over_foot", "trunk", "wobble"}
 SHAKY = 0.014                   # knee tracking noise as a share of leg length, about 1.2 cm
 
 
@@ -33,6 +37,8 @@ class Station(ABC):
     good_reps, some_reps = 0, 0
     floor_room = 0.0            # floor needed below the feet in the picture, share of leg length
     counts = ""                 # what the live counter counts
+    turn_matters = True         # does standing at an angle fake what it measures?
+    goal = 0                    # how many of those it asks for
 
     @property
     def slug(self):
@@ -82,18 +88,43 @@ class Station(ABC):
                     "quality_notes": [blocked], "flags": ["Not measured. " + blocked]}
 
         cleaned, k = self.prepare(track, baseline)
+        turned = track.turned if self.turn_matters else None
+        too_far = turned is not None and abs(turned) >= TURN_TOO_FAR
+        unsure = turned is not None and not too_far and abs(turned) >= TURN_UNSURE
+        if too_far:
+            for name in ("fppa_L", "fppa_R", "knee_in_L", "knee_in_R", "trunk_lean"):
+                k[name] = np.full(len(cleaned), np.nan)
         out = self.analyse(cleaned, k, baseline)
         shaky = max(k["jitter"]["knee_in_L"], k["jitter"]["knee_in_R"]) > SHAKY * baseline.leg
         notes = out.pop("notes", [])
         if leaps(gated, baseline.leg) >= 2:
             notes = notes + ["The tracking jumped around. Make sure you're the only person in view."]
         quality, notes = self._quality(fps, seen, out["reps"], notes, shaky)
-        total = weighted_total(out["components"])
+        if too_far or unsure:
+            quality = "poor" if too_far else "partial" if quality == "good" else quality
+            way = "right" if turned > 0 else "left"
+            notes = notes + [f"You were turned about {abs(turned):.0f} deg away from the camera. That fakes knee and "
+                             f"side lean numbers{'' if too_far else ', so treat them as a hint'}."]
+        if too_far:
+            # the gap between the knees alone can't call the knees steady
+            out["domain"].update({key: None for key in ("knee_valgus", "sl_knee_control", "trunk_control")
+                                  if key in out["domain"]})
+            for part in out["components"]:
+                if part["key"] in TURN_SENSITIVE and part["score"] is None:
+                    part["reason"] = "you were turned away from the camera"
+            if out["reps"]:
+                out["flags"] = [f"You were turned away from the camera, so knees and lean weren't measured. "
+                                f"Turn a little to your {way} and do it again."] + [
+                                    f for f in out["flags"] if not f.startswith(("Even", "Soft", "Good"))]
+        # what's left could still average out to "looks steady", with the knees never seen
+        total = None if too_far else weighted_total(out["components"])
         if total is None and quality != "poor":
             quality = "poor"
         name, reason = label(total, out["components"])
-        return {**base, **out, "total": total, "band": name, "band_from": reason,
-                "quality": quality, "quality_notes": notes}
+        for part in out["components"]:
+            part["error"] = CHECKED.get((self.kind, part["key"]))
+        return {**base, **out, "close_call": close_call(self.kind, out["components"], reason, name), "total": total,
+                "band": name, "band_from": reason, "turned": turned, "quality": quality, "quality_notes": notes}
 
     def _quality(self, fps, seen, reps, notes, shaky=False):
         level, why = 0, list(notes)

@@ -4,9 +4,11 @@ Every window here is in seconds, never in frames, so 15, 30 and 240 fps clips
 of the same movement give the same answer.
 """
 
+from dataclasses import replace
+
 import numpy as np
 
-from .geometry import L_HIP, R_HIP, Track
+from .geometry import L_HIP, R_HIP
 
 MIN_VISIBILITY = 0.5        # below this a joint counts as not seen
 MAX_GAP_S = 0.2             # shorter dropouts are bridged, longer ones stay missing
@@ -25,7 +27,7 @@ def gate(track, min_visibility=MIN_VISIBILITY):
                | (x < -0.02 * track.width) | (x > 1.02 * track.width)
                | (y < -0.02 * track.height) | (y > 1.02 * track.height))
     xy[bad] = np.nan
-    return Track(track.t, xy, track.vis, track.width, track.height, track.phases, track.source_fps)
+    return replace(track, xy=xy)
 
 
 def seen_fraction(track, joints):
@@ -109,7 +111,7 @@ def clean(track, cutoff):
             even = np.stack([np.interp(t[inside], track.t[part], c) for c in flat.T], axis=1)
             xy[np.ix_(inside, joints)] = lowpass(even, usable, rate).reshape(-1, len(joints), 2)
     vis = np.isfinite(xy[..., 0]).astype(float)
-    return Track(t, xy, vis, track.width, track.height, track.phases, fps)
+    return replace(track, t=t, xy=xy, vis=vis, source_fps=fps, turn=None)
 
 
 class OneEuro:
@@ -190,32 +192,39 @@ def held(t, x, hold=0.3):
 
 # Events
 
-def bumps(t, x, enter, leave, min_s=0.0, max_s=np.inf):
-    """Finds rises above `enter` that return below `leave`.
+def bumps(t, x, enter, leave, min_s=0.0, max_s=np.inf, settle=0.0):
+    """Finds rises above `enter` that return below `leave`, or below `settle` times their own peak.
 
-    Returns (start, peak, end) indexes. A rise still going when the clip ends
+    settle is for jumps that land a little further back, where the feet never quite
+    return to the old floor. Returns (start, peak, end) indexes. A rise still going when the clip ends
     is not a finished rep, so it isn't returned. Dropouts inside are allowed.
     """
-    found, start = [], None
+    found, start, top = [], None, 0.0
     n = len(x)
     i = 0
     while i < n:
         if start is None and x[i] > enter:
-            start = i
+            start, top = i, x[i]
             while start > 0 and x[start - 1] > leave:
                 start -= 1
-        elif start is not None and x[i] < leave:
+        elif start is not None and x[i] < max(leave, settle * top):
             peak = start + int(np.nanargmax(x[start:i + 1]))
             # a peak on the very first frame means the real one came before the recording
             if min_s <= t[i] - t[start] <= max_s and peak > 0:
                 found.append((start, peak, i))
             start = None
+        elif start is not None and x[i] > top:
+            top = x[i]
         i += 1
     return found
 
 
-def still_level(t, y, window=0.4, search_s=None, tolerance=None):
-    """Level of the first calm stretch, used as the standing height"""
+def still_level(t, y, window=0.4, search_s=None, tolerance=None, tallest=False):
+    """Level of the first calm stretch, used as the standing height.
+
+    tallest picks the highest calm stretch instead (smallest y). A crouch before a
+    jump is calm too, and measuring from there makes the jump look far too high.
+    """
     if len(t) < 3:
         return None
     n = max(3, int(round(window / np.median(np.diff(t)))))
@@ -231,28 +240,32 @@ def still_level(t, y, window=0.4, search_s=None, tolerance=None):
     # shaky tracking can push every window past the tolerance, so also accept
     # the first one about as calm as the calmest
     limit = max(tolerance or 0.0, 2.0 * float(np.nanmin(ranges)))
-    best = int(np.flatnonzero(ranges <= limit)[0])
-    return float(np.median(view[best]))
+    calm = np.flatnonzero(ranges <= limit)
+    levels = np.median(view[calm], axis=1)
+    if tallest:
+        return float(np.median(levels[levels <= levels.min() + limit]))
+    return float(levels[0])
 
 
-def touchdown(t, ankle_y, start, stop):
+def touchdown(t, foot_y, start, stop, share=0.5):
     """Time a falling foot stops, between two indexes, or None.
 
-    Finds the fastest fall, then where the speed drops under a fifth of it.
+    Finds the fastest fall, then where the speed drops under `share` of it. Half
+    matched force plates best on the 12 people I tuned it on.
     Interpolates between frames, and doesn't care if the floor level changed
     because you jumped toward the camera.
     """
     stop = min(stop, len(t) - 1)
     if stop - start < 2:
         return None
-    speed = np.gradient(ankle_y, t)[start:stop + 1]
+    speed = np.gradient(foot_y, t)[start:stop + 1]
     if not np.isfinite(speed).any():
         return None
     fastest = int(np.nanargmax(speed))
     peak = speed[fastest]
     if peak <= 0:
         return None
-    limit = 0.2 * peak
+    limit = share * peak
     for i in range(fastest + 1, len(speed)):
         if not np.isfinite(speed[i]):
             return None

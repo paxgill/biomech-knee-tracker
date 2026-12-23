@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .geometry import (L_ANK, L_ELB, L_HEEL, L_HIP, L_KNEE, L_SH, L_TOE, L_WRIST, R_ANK, R_ELB,
                        R_HEEL, R_HIP, R_KNEE, R_SH, R_TOE, R_WRIST)
+from . import figure
 from .scoring import STEADY, WATCH, WORK
 
 WINDOW_NAME = "Movement screener"
@@ -33,6 +34,8 @@ COURT = (244, 201, 93)          # the painted court line: cues and countdowns
 LEFT, RIGHT = (90, 158, 230), (217, 105, 159)
 GOOD, CARE, HARD = (94, 196, 134), (240, 180, 60), (240, 106, 74)
 BAND_COLOR = {STEADY: GOOD, WATCH: CARE, WORK: HARD}
+
+FIGURE = {name: color[::-1] for name, color in dict(body=CHALK, back=PANEL, left=LEFT, right=RIGHT, floor=LINE).items()}
 
 BODY_LINES = [(L_SH, R_SH), (L_HIP, R_HIP), (L_SH, L_HIP), (R_SH, R_HIP), (L_SH, L_ELB),
               (L_ELB, L_WRIST), (R_SH, R_ELB), (R_ELB, R_WRIST), (L_ANK, L_HEEL), (L_HEEL, L_TOE),
@@ -129,8 +132,8 @@ def draw_skeleton(picture, points, live=None):
                        2 * unit if inward else -1, cv2.LINE_AA)
 
 
-def _place_picture(canvas, frame, points, x, y, w, h, shade, live):
-    """Mirrored picture scaled to fit a box, with the skeleton on top"""
+def _place_picture(canvas, frame, points, x, y, w, h, shade, live, frame_color=None):
+    """Mirrored picture scaled to fit a box, with the skeleton on top and maybe a colored frame"""
     fh, fw = frame.shape[:2]
     scale = min(w / fw, h / fh)
     size = (max(1, int(fw * scale)), max(1, int(fh * scale)))
@@ -142,6 +145,8 @@ def _place_picture(canvas, frame, points, x, y, w, h, shade, live):
         shown[:, 0] = size[0] - shown[:, 0]
         draw_skeleton(small, shown, live)
     ox, oy = x + (w - size[0]) // 2, y + (h - size[1]) // 2
+    if frame_color:
+        cv2.rectangle(small, (5, 5), (size[0] - 6, size[1] - 6), _bgr(frame_color), 12)
     canvas[oy:oy + size[1], ox:ox + size[0]] = small
 
 
@@ -166,11 +171,11 @@ def _blank(panel, bottom):
     return canvas
 
 
-def base(frame, points, panel, shade=0.0, live=None, strip=True):
+def base(frame, points, panel, shade=0.0, live=None, strip=True, frame_color=None):
     bottom = HEIGHT - (STRIP if strip else 0)
     canvas = _blank(panel, bottom).copy()
     if frame is not None:
-        _place_picture(canvas, frame, points, panel, 0, WIDTH - panel, bottom, shade, live)
+        _place_picture(canvas, frame, points, panel, 0, WIDTH - panel, bottom, shade, live, frame_color)
     return canvas
 
 
@@ -182,30 +187,33 @@ def _strip(canvas, text, color=COURT, dark=True):
     put(canvas, text, WIDTH / 2, top + (STRIP - size * 1.2) / 2, size, INK if dark else CHALK, align="center")
 
 
-def setup_screen(frame, points, checks, names, keys):
-    """First screen: what's coming, and whether the camera can see you"""
-    canvas = base(frame, points, 560, shade=0.15, strip=False)
-    y = put(canvas, "MOVEMENT SCREENER", 40, 26, 62, COURT)
-    y = put_wrapped(canvas, "Stand 8 to 10 feet back, facing the camera, whole body in the picture.",
-                    40, y + 2, 31, 480)
-    y += 14
-    for ok, label in checks:
+def setup_screen(frame, points, checks, names, keys, ready=""):
+    """First screen: what's coming, and the one thing to fix before you start.
+
+    checks: [(ok, label, what to do when not)]. The first thing to do fills the strip. A check that
+    isn't fine but has nothing to do doesn't hold you up.
+    """
+    fix = next((todo for ok, _, todo in checks if not ok and todo), None)
+    canvas = base(frame, points, 560, shade=0.1, frame_color=CARE if fix else GOOD)
+    y = put(canvas, "MOVEMENT SCREENER", 40, 18, 62, COURT)
+    y = put_wrapped(canvas, "Prop the camera at hip height. Stand 8 to 10 feet back, facing it.", 40, y, 32, 480) + 10
+    for ok, label, _ in checks:
         color = GOOD if ok else CARE
-        cv2.circle(canvas, (54, y + 21), 13, _bgr(color), -1 if ok else 3, cv2.LINE_AA)
+        cv2.circle(canvas, (54, y + 23), 14, _bgr(color), -1 if ok else 3, cv2.LINE_AA)
         if ok:
-            cv2.polylines(canvas, [np.array([[48, y + 21], [53, y + 26], [61, y + 15]])], False,
+            cv2.polylines(canvas, [np.array([[48, y + 23], [53, y + 28], [61, y + 17]])], False,
                           _bgr(INK), 3, cv2.LINE_AA)
-        put(canvas, label, 82, y, fit(label, "semi", 35, 460), CHALK if ok else CARE, "semi")
-        y += 45
-    y += 12
+        put(canvas, label, 84, y, fit(label, "semi", 38, 456), CHALK if ok else CARE, "semi")
+        y += 47
+    y += 8
     cv2.line(canvas, (40, y), (520, y), _bgr(LINE), 2)
-    y += 10
+    y += 8
     rows = (len(names) + 1) // 2
     for i, name in enumerate(names):
-        put(canvas, f"{i + 1}  {name}", 40 + 246 * (i // rows), y + 29 * (i % rows), 25, MUTED, "semi")
-    put_wrapped(canvas, "Training aid, not medical advice. Stop if anything hurts.",
-                40, 588, 22, 480, MUTED, "body")
-    _keys(canvas, keys, 40, 660, 560)
+        put(canvas, f"{i + 1}  {name}", 40 + 246 * (i // rows), y + 27 * (i % rows), 24, MUTED, "semi")
+    put(canvas, "Training aid, not medical advice. Stop if it hurts.", 40, 528, 21, MUTED, "body")
+    _keys(canvas, keys, 40, 562, 560)
+    _strip(canvas, fix or ready or "You're set. Press SPACE", CARE if fix else GOOD)
     return canvas
 
 
@@ -235,46 +243,65 @@ def _bar(canvas, x, y, width, share, color=COURT):
     cv2.rectangle(canvas, (x, y), (x + int(width * np.clip(share, 0, 1)), y + 10), _bgr(color), -1)
 
 
-def instruction_screen(frame, points, position, name, steps, ready, hint, keys, auto_in=None, plain=False):
-    canvas = base(frame, points, 640, shade=0.15, strip=False)
-    y = put(canvas, position, 40, 26, 30, MUTED, "semi")
-    size = fit(name.upper(), "head", 76, 560)
-    y = put(canvas, name.upper(), 40, y - 6, size, COURT) + 10
-    for i, step in enumerate(steps, 1):
-        if not plain:
-            put(canvas, str(i), 40, y, 46, COURT)
-        y = put_wrapped(canvas, step, 40 if plain else 82, y, 44, 520) + 16
+def instruction_screen(frame, points, position, name, steps, ready, hint, keys, auto_in=None, plain=False,
+                       slug=None, t=0.0):
+    """How to do the next test: a moving example, the steps, and what's still in the way of starting"""
     if plain:
+        canvas = base(frame, points, 640, shade=0.15, strip=False)
+        y = put(canvas, position, 40, 26, 30, MUTED, "semi")
+        y = put(canvas, name.upper(), 40, y - 6, 76, COURT) + 10
+        for step in steps:
+            y = put_wrapped(canvas, step, 40, y, 44, 560) + 16
         _keys(canvas, keys, 40, 662, 640)
         return canvas
-    color = GOOD if ready else CARE
-    text = (f"Starting in {auto_in}" if auto_in is not None else "You're in the picture") if ready else hint
-    cv2.rectangle(canvas, (40, 580), (600, 640), _bgr(color), 3)
-    put(canvas, text, 320, 585, fit(text, "semi", 40, 530), color, "semi", "center")
-    _keys(canvas, keys, 40, 662, 640)
+    canvas = base(frame, points, 760, shade=0.1, frame_color=GOOD if ready else CARE)
+    y = put(canvas, position, 40, 18, 32, MUTED, "semi")
+    y = put(canvas, name.upper(), 40, y - 6, fit(name.upper(), "head", 80, 680), COURT) + 8
+    if slug:
+        caption = figure.draw(canvas, slug, t, 24, 128, 290, 410, FIGURE)
+        put(canvas, caption, 169, 520, 34, COURT, "semi", "center")
+    for i, step in enumerate(steps, 1):
+        put(canvas, str(i), 330, y, 46, COURT)
+        y = put_wrapped(canvas, step, 366, y, 44, 370) + 16
+    _keys(canvas, keys, 40, 562, 760)
+    if ready:
+        _strip(canvas, f"Starting in {auto_in}" if auto_in is not None else "You're set. Press SPACE", GOOD)
+    else:
+        _strip(canvas, hint, CARE)
+    return canvas
+
+
+def ready_screen(frame, points, name, cue, number, share, hint=None, slug=None, t=0.0):
+    """The countdown to a test. The number is the biggest thing the app ever draws."""
+    canvas = base(frame, points, 560, frame_color=CARE if hint else None)
+    put(canvas, "GET READY", 36, 14, 72, CARE if hint else CHALK)
+    put(canvas, str(number), 180, 80, 420, CARE if hint else COURT, align="center")
+    if slug:
+        figure.draw(canvas, slug, t, 330, 150, 220, 330, FIGURE)
+    _bar(canvas, 36, 570, 488, share)
+    _strip(canvas, hint or f"Next: {cue}", CARE if hint else COURT)
     return canvas
 
 
 def capture_screen(frame, points, name, cue, number=None, progress=None, count=None, live=None,
-                   hint=None, recording=True):
-    """While you move: picture, time left, count, and one cue"""
-    canvas = base(frame, points, 340, live=live)
+                   hint=None, flash=False, goal=0, slug=None, t=0.0):
+    """While you move: picture, time left, count, and one cue. flash is right after a rep counted."""
+    canvas = base(frame, points, 340, live=live, frame_color=GOOD if flash else None)
     size = fit(name.upper(), "head", 40, 284)
-    put(canvas, name.upper(), 28, 20, size, MUTED)
-    if recording:
-        cv2.circle(canvas, (40, 88), 9, _bgr(HARD), -1, cv2.LINE_AA)
-        put(canvas, "RECORDING", 58, 70, 28, HARD, "semi")
-    else:
-        put(canvas, "GET READY", 28, 66, 36, CARE)
+    put(canvas, name.upper(), 28, 14, size, MUTED)
+    cv2.circle(canvas, (40, 78), 9, _bgr(HARD), -1, cv2.LINE_AA)
+    put(canvas, "RECORDING", 58, 60, 28, HARD, "semi")
     if number is not None:
-        put(canvas, str(number), 170, 80, 220 if number < 100 else 150, COURT, align="center")
-        put(canvas, "seconds", 170, 318, 34, MUTED, "semi", "center")
+        put(canvas, str(number), 170, 66, 220 if number < 100 else 150, COURT, align="center")
+        put(canvas, "seconds left", 170, 304, 34, MUTED, "semi", "center")
+    elif slug:
+        figure.draw(canvas, slug, t, 20, 110, 300, 440, FIGURE)
     if progress is not None:
-        _bar(canvas, 28, 372, 284, progress)
+        _bar(canvas, 28, 356, 284, progress)
     if count is not None:
         value, label = count
-        put(canvas, str(value), 170, 378, 150, CHALK, align="center")
-        put(canvas, label, 170, 542, 36, MUTED, "semi", "center")
+        put(canvas, str(value), 170, 352, 190, GOOD if flash else CHALK, align="center")
+        put(canvas, f"of {goal} {label}" if goal else label, 170, 554, 38, MUTED, "semi", "center")
     if live:
         inward = [side for side in "LR" if live.get(side) is not None and live[side] >= 10]
         if inward and not hint:
@@ -284,50 +311,64 @@ def capture_screen(frame, points, name, cue, number=None, progress=None, count=N
             put(canvas, word, WIDTH - 24, 6, 60, HARD, align="right")
     if hint:
         _strip(canvas, hint, CARE)
+    elif count is not None and goal and count[0] >= goal:
+        _strip(canvas, f"That's {goal}. Stand still", GOOD)
+    elif flash and goal:
+        _strip(canvas, f"{count[0]} done, {goal - count[0]} to go", GOOD)
     else:
         _strip(canvas, cue)
     return canvas
 
 
-def result_screen(frame, points, result, keys, share):
-    """Score card. The words carry the meaning, the color only repeats it."""
-    canvas = base(frame, None, 760, shade=0.55, strip=False)
+def result_screen(frame, points, result, keys, share, after=""):
+    """Score card. The words carry the meaning, the color only repeats it. after says what comes next."""
+    canvas = base(frame, None, 760, shade=0.55)
     color = BAND_COLOR.get(result["band"], MUTED)
-    put(canvas, result["name"].upper(), 40, 26, 44, MUTED)
+    put(canvas, result["name"].upper(), 40, 16, 44, MUTED)
     size = fit(result["band"].upper(), "head", 104, 680)
-    y = put(canvas, result["band"].upper(), 40, 66, size, color) + 4
+    y = put(canvas, result["band"].upper(), 40, 54, size, color) + 2
     if result["total"] is not None:
-        cv2.rectangle(canvas, (40, y + 4), (720, y + 24), _bgr(LINE), -1)
-        cv2.rectangle(canvas, (40, y + 4), (40 + int(6.8 * result["total"]), y + 24), _bgr(color), -1)
-        y = put(canvas, f"{result['total']:.0f} of 100 on average. Lower is steadier.", 40, y + 32, 34, MUTED, "semi")
-    if result.get("band_from"):
-        y = put(canvas, f"Label set by: {result['band_from'].lower()}", 40, y, 34, color, "semi")
-    y += 14
+        cv2.rectangle(canvas, (40, y + 4), (720, y + 20), _bgr(LINE), -1)
+        cv2.rectangle(canvas, (40, y + 4), (40 + int(6.8 * result["total"]), y + 20), _bgr(color), -1)
+        why = f", because of {result['band_from'].lower()}" if result.get("band_from") else ""
+        text = f"{result['total']:.0f} of 100, lower is steadier{why}"
+        y = put(canvas, text, 40, y + 24, fit(text, "semi", 34, 680), MUTED, "semi")
+    y += 10
     for flag in result["flags"][:3]:
-        if y > 500:
+        lines = wrap(flag.replace(" deg", " degrees"), "semi", 42, 650)
+        if y + 46 * len(lines) > 490:
             break
         cv2.rectangle(canvas, (40, y + 8), (46, y + 40), _bgr(COURT), -1)
-        y = put_wrapped(canvas, flag, 62, y, 42, 650) + 10
-    note = {"good": "Clean recording", "partial": "Usable recording, not perfect",
-            "poor": "Weak recording, don't lean on this one"}[result["quality"]]
+        y = put_wrapped(canvas, " ".join(lines), 62, y, 42, 650) + 8
+    note = {"good": "Clean recording.", "partial": "Usable recording, not perfect.",
+            "poor": "Weak recording, don't lean on this one."}[result["quality"]]
+    if result.get("close_call"):
+        note = "Close call: the camera's known error could change this label."
+    if result["quality_notes"] and result["total"] is not None:
+        note += " " + result["quality_notes"][0].replace(" deg", " degrees")
     if result["total"] is None:
-        note = "Press R to try it again"
-    put(canvas, note, 40, 606, 30, MUTED, "semi")
-    _bar(canvas, 40, 648, 680, share, MUTED)
-    _keys(canvas, keys, 40, 670, 760)
+        note = ""
+    for i, line in enumerate(wrap(note, "body", 23, 680)[:2]):
+        put(canvas, line, 40, 492 + 26 * i, 23, MUTED, "body")
+    _bar(canvas, 40, 550, 680, share, MUTED)
+    _keys(canvas, keys, 40, 566, 760)
+    if result["total"] is None:
+        _strip(canvas, "Not measured. Press R to redo", CARE)
+    else:
+        _strip(canvas, after, COURT)
     return canvas
 
 
 class Window:
-    """The real window. show() returns a key name, 'closed', or None."""
+    """The real window. show(screen, ...) draws one of the screens above and returns a key name, 'closed', or None."""
 
     def __init__(self):
         cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL | cv2.WINDOW_GUI_NORMAL)     # no toolbar
         cv2.resizeWindow(WINDOW_NAME, WIDTH, HEIGHT)
         self._shown = False
 
-    def show(self, canvas):
-        cv2.imshow(WINDOW_NAME, canvas)
+    def show(self, screen, *args, **options):
+        cv2.imshow(WINDOW_NAME, screen(*args, **options))
         code = cv2.waitKey(1)
         if self._shown:
             try:
@@ -346,13 +387,18 @@ class Window:
 
 
 class NoWindow:
-    """Runs without a display. keys(canvas) may return a key name."""
+    """Runs without a display. keys(canvas) may return a key name.
 
-    def __init__(self, keys=None):
-        self.keys = keys or (lambda canvas: None)
+    Nobody sees the pictures, so only one in `every` is drawn (0 = none). canvas is None for the rest.
+    """
 
-    def show(self, canvas):
-        return self.keys(canvas)
+    def __init__(self, keys=None, every=0):
+        self.keys, self.every, self.count = keys or (lambda canvas: None), every, 0
+
+    def show(self, screen, *args, **options):
+        self.count += 1
+        draw = self.every and self.count % self.every == 0
+        return self.keys(screen(*args, **options) if draw else None)
 
     def close(self):
         pass
