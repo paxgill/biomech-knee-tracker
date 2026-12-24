@@ -64,6 +64,8 @@ Each session gets a folder in `sessions/`, which Git ignores:
 
 ## Checked against a motion capture lab
 
+I have not tried this version with a live webcam yet, only with recorded films played in as if they were one. It also hasn't been run on Windows or a Mac. Single-leg squats, one-leg hops and tuck jumps haven't been checked on real people.
+
 I ran it on films from [COMFI](https://zenodo.org/records/18163808) (CC BY 4.0): 18 healthy adults facing ordinary webcams, with motion capture and a force plate under each foot. 12 people were for tuning. These are the other 6, from 32 jumps and 6 squat clips:
 
 | | Average error | 95% of errors within |
